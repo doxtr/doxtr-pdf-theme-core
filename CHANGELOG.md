@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.11
+
+### Bug Fixes
+
+#### Chapter-opening marker line not aligned to the top
+
+- **Fixed the chapter head and decorative marker line drifting toward the vertical centre** of a chapter-opening page whose first body block is taller than the space remaining under the head (e.g. a full-height image or a tall Gantt/roadmap chart). scrbook is loaded with `twoside`, which activates KOMA-Script's `\flushbottom`; when the oversized first block is deferred to the next page, the nearly empty chapter-opening page is vertically justified and the head (title, number, and the marker line anchored to the head baseline) is pushed down, so the marker line no longer reaches the top text margin. The marker line itself (a fixed-height `\rule` in `\chapterlinesformat`) was correct — only the vertical placement of the head block was wrong.
+- **Fix**: scope `\raggedbottom` to chapter openings. The core now enters ragged-bottom mode at each `\chapter` and restores `\flushbottom` as soon as regular body flow resumes (the first `\section`, or the next `\part`). Underfull chapter-opening pages are left top-aligned instead of stretched, so the marker line reaches the top margin. Normal multi-page body flow keeps `\flushbottom`, so running-text pages are unaffected.
+- New config value `doxtr_chapter_raggedbottom_guard` (default `True`), following the existing `doxtr_heading_needspace_guard` pattern. Set `doxtr_chapter_raggedbottom_guard = False` in `conf.py` to disable (e.g. when a child theme handles chapter-opening alignment differently).
+
+### Tests
+
+- Added `tests/test_chapter_raggedbottom.py` covering the preamble guard block (Jinja conditional gating, the `\newif\ifdoxtr@chapterragged` switch, the `\chapter`/`\section`/`\part` `\xpretocmd` hooks, `\raggedbottom`/`\flushbottom` toggling, `\makeatletter`/`\makeatother` wrapping, and the disable-documentation comment) plus config-value registration and `template_vars` threading in `__init__.py`.
+
 ## 1.1.10
 
 ### Bug Fixes

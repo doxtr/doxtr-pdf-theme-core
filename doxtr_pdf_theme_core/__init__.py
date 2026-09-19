@@ -91,7 +91,7 @@ from .dark_file_swap import (
 
 logger = logging.getLogger(__name__)
 
-__version__ = "1.1.10"
+__version__ = "1.1.11"
 
 # Legacy flat-key compat list (remove in v1.1.0)
 _LEGACY_GLOBAL_KEYS = [
@@ -2020,6 +2020,7 @@ def _stage_build_and_render_preamble(app, config, ctx):
         template_vars['doxtr_url_break_guard'] = getattr(config, 'doxtr_url_break_guard', True)
         template_vars['doxtr_url_break_aggressive'] = getattr(config, 'doxtr_url_break_aggressive', True)
         template_vars['doxtr_heading_needspace_guard'] = getattr(config, 'doxtr_heading_needspace_guard', True)
+        template_vars['doxtr_chapter_raggedbottom_guard'] = getattr(config, 'doxtr_chapter_raggedbottom_guard', True)
         template_vars['doxtr_durole_par_fix'] = getattr(config, 'doxtr_durole_par_fix', True)
         template_vars['extensions'] = getattr(config, 'extensions', [])
 
@@ -3419,6 +3420,7 @@ def setup(app):
     # gives url_break parity with the other style types' custom-path folder.
     app.add_config_value('doxtr_url_break_path', '', 'env')
     app.add_config_value('doxtr_heading_needspace_guard', True, 'env')
+    app.add_config_value('doxtr_chapter_raggedbottom_guard', True, 'env')
     app.add_config_value('doxtr_durole_par_fix', True, 'env')
 
     # Table cell overflow protection (Phase 1 + Phase 2 config)

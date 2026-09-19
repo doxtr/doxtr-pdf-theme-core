@@ -1160,6 +1160,80 @@
 <% endif %>
 \makeatother
 
+<% if doxtr_chapter_raggedbottom_guard %>
+%% ----------------------------------------------------
+%% CHAPTER-OPENING RAGGED BOTTOM GUARD
+%% ----------------------------------------------------
+%% scrbook is loaded with 'twoside', which activates KOMA-Script's
+%% \flushbottom: every non-final page is vertically justified so its last
+%% line sits exactly on the bottom margin, with the slack distributed as
+%% inter-element stretch glue.
+%%
+%% When a chapter's first body block is taller than the remaining space on
+%% the opening page (a common case is a full-height image or a tall
+%% floated/inline figure such as a wide Gantt/roadmap chart), that block is
+%% pushed to the following page. The chapter-opening page is then left with
+%% only the chapter head and, at most, a short intro paragraph. Under
+%% \flushbottom this nearly empty page is stretched to full height, sliding
+%% the chapter head (title, number and the decorative structural marker
+%% line) down toward the vertical centre of the page. The marker line no
+%% longer reaches the top text margin, so the chapter opening looks
+%% misaligned relative to chapters whose first block fits on the page.
+%%
+%% Fix: switch to \raggedbottom at the start of every \chapter so an
+%% underfull chapter-opening page keeps its head pinned to the top instead
+%% of being stretched, then restore \flushbottom as soon as regular body
+%% flow resumes (the first \section, or the next \part). This is scoped to
+%% chapter openings only; normal multi-page body flow keeps \flushbottom.
+%%
+%% Scope notes:
+%%  - The \chapter hook also fires for \chapter* (starred/unnumbered
+%%    chapters). KOMA \addchap-based heads (used e.g. for the index) do NOT
+%%    go through \chapter and are intentionally NOT covered by this guard.
+%%  - A chapter with no \section/\part stays ragged-bottom until the next
+%%    such command; this is benign, and the following \chapter re-asserts
+%%    \raggedbottom regardless.
+%%
+%% Extension seams (child themes can \renewcommand these without disabling
+%% the guard; see AGENTS.md):
+%%  - \doxtr@chapterragged@enter    : action run at each chapter opening
+%%  - \doxtr@restoreflushbottom     : action run when body flow resumes
+%%  - \doxtr@raggedbottom@restorecmds : documented default restore-trigger set
+%%
+%% Disable via doxtr_chapter_raggedbottom_guard = False in conf.py.
+\makeatletter
+\newif\ifdoxtr@chapterragged
+\doxtr@chapterraggedfalse
+%% The flag prevents repeated \flushbottom restores at every \section within
+%% a chapter (only the first \section after a \chapter should restore). It
+%% may also be toggled manually (\doxtr@chapterraggedtrue / \...false) to
+%% force or suppress ragged-bottom mode for a specific chapter.
+%% Enter ragged-bottom mode at each chapter opening (redefinable seam).
+\newcommand*{\doxtr@chapterragged@enter}{\raggedbottom\doxtr@chapterraggedtrue}
+%% Restore \flushbottom once, when body flow resumes after a chapter head.
+\newcommand*{\doxtr@restoreflushbottom}{%
+  \ifdoxtr@chapterragged
+    \flushbottom
+    \doxtr@chapterraggedfalse
+  \fi
+}
+\xpretocmd{\chapter}{\doxtr@chapterragged@enter}{}{}
+%% Leave ragged-bottom mode when the first lower-level heading (or the next
+%% part) begins, i.e. once the opening page's layout is settled. The default
+%% restore-trigger set is documented in \doxtr@raggedbottom@restorecmds; the
+%% hooks are attached by iterating that comma list at load time (via
+%% etoolbox's \docsvlist), so redefining the macro BEFORE this block runs
+%% would change the wired set. A child theme adding a trigger after the fact
+%% (e.g. \subsection) should issue its own
+%% \xpretocmd{\subsection}{\doxtr@restoreflushbottom}{}{} at after_styles.
+\newcommand*{\doxtr@raggedbottom@restorecmds}{\section,\part}
+\begingroup
+  \renewcommand*{\do}[1]{\xpretocmd{#1}{\doxtr@restoreflushbottom}{}{}}%
+  \expandafter\docsvlist\expandafter{\doxtr@raggedbottom@restorecmds}%
+\endgroup
+\makeatother
+<% endif %>
+
 %%% Style chapters
 
 % Map Sphinx's "normal" style to "scrheadings" to prevent crashes
