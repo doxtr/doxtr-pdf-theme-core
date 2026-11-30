@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.1
+
+### Documentation & Compatibility
+
+- Updated `README.md` with mix-and-match format isolation examples and shared custom `ThemeSpec` color theme guidance across PDF, HTML, and EPUB themes.
+- Updated minimum dependency to `doxtr-theme-core>=0.3.0`.
+
 ## 2.0.0
 
 ### Major Changes

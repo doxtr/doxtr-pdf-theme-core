@@ -30,6 +30,21 @@ extensions = [
 ]
 ```
 
+## Loading, Mixing & Matching, and Shared Color Themes
+
+- **Auto-loading HTML/EPUB without PDF**: HTML and EPUB themes load directly from `html_theme` / `epub_theme` with zero `extensions` entry (just like `pydata_sphinx_theme`), whereas PDF builds require a PDF extension in `extensions` because Sphinx has no native `latex_theme` entry point.
+- **Mix-and-match per format**: Combine `doxtr_pdf_theme_core` (or `doxtr_pdf_theme_aubergine`) with any HTML/EPUB theme:
+  ```python
+  extensions = ["doxtr_pdf_theme_core"]
+  html_theme = "pydata_sphinx_theme"   # or "doxtr_aubergine"
+  epub_theme = "doxtr_epub_aubergine"
+  ```
+- **One color theme across different layouts**: Configure `doxtr_semantic_palette` (or load a brand extension like `doxtr_theme_aubergine` with `doxtr_pdf_renderer = "doxtr_pdf_theme_core"`) so HTML, PDF, and EPUB share the exact same colors across distinct layouts:
+  ```python
+  extensions = ["doxtr_theme_aubergine", "doxtr_pdf_theme_core"]
+  # Aubergine HTML + Aubergine EPUB + Core PDF layout, all using Aubergine colors
+  ```
+
 ---
 
 ## Create a Child Theme — Walkthrough
