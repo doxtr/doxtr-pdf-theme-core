@@ -165,7 +165,7 @@ class TestChapterRaggedBottomConfigRegistration:
         """
         import doxtr_pdf_theme_core  # noqa: F401
 
-        assert doxtr_pdf_theme_core.__version__ == "1.1.11"
+        assert doxtr_pdf_theme_core.__version__ == "2.0.0"
 
 
 class TestChapterRaggedBottomGuardRendered:

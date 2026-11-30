@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0
+
+### Major Changes
+
+- **Built on `doxtr-theme-core>=0.1.0`**: Integrates the universal `dd:` dynamic color expression DSL, shared light/dark semantic palette orchestration, dark-mode context propagation, and shared default Doxtr icons (`doxtr_icon.png`, `doxtr_icon_small.png`) loaded from `doxtr-theme-core`.
+- **Universal WCAG Contrast Enforcement**: Enforces WCAG AA/AAA minimum contrast ratios across cover/title/author metadata, part/chapter/section headings, tables, admonitions, `sphinx-needs`, sidebars, containers, code blocks, and `sphinxhighlight.sty` Pygments tokens in both light and dark builds.
+- **Requires Python >= 3.10**.
+
 ## 1.1.11
 
 ### Bug Fixes

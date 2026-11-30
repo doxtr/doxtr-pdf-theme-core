@@ -12,7 +12,8 @@ jobs:
       name: pypi
       url: https://pypi.org/p/doxtr-pdf-theme-core
     permissions:
-      id-token: write 
+      id-token: write
+      contents: read
     steps:
       - uses: actions/checkout@v6
         with:
@@ -22,7 +23,7 @@ jobs:
         with:
           python-version: "3.x"
       - name: Install build dependencies
-        run: pip install build
+        run: pip install --upgrade pip build
       - name: Build package
         run: python -m build
       - name: Publish package

@@ -61,7 +61,14 @@ def validate_render_mode(render_mode, container_name, _logger):
 
 
 THEME_DIR = os.path.abspath(os.path.dirname(__file__))
-ASSETS_DIR = os.path.join(THEME_DIR, 'assets')
+try:
+    from doxtr_theme_core import get_core_assets_dir, get_default_icon_path
+
+    ASSETS_DIR = str(get_core_assets_dir())
+    _DEFAULT_FOOTER_LOGO = str(get_default_icon_path(small=True))
+except Exception:  # pragma: no cover - defensive fallback
+    ASSETS_DIR = os.path.join(THEME_DIR, 'assets')
+    _DEFAULT_FOOTER_LOGO = os.path.join(ASSETS_DIR, 'doxtr_icon_small.png')
 
 DOXTR_GLOBALS = {
     'light': {
@@ -79,7 +86,7 @@ DOXTR_GLOBALS = {
         'appendix_chapter_numbering': True, # If True, chapters inside appendices are numbered A.1, A.2. If False, they are unnumbered.
         
         # --- Footer Logo ---
-        'footer_logo': os.path.join(ASSETS_DIR, 'doxtr_icon_small.png'), # Path to an image file for the footer
+        'footer_logo': _DEFAULT_FOOTER_LOGO, # Path to an image file for the footer
         'footer_logo_height': '1.5em',                                     # Height of the footer logo
         
         # --- Global Font Families ---
@@ -1157,21 +1164,10 @@ DOXTR_NEEDS = {
     },
 }
 
-# --- Semantic Color System ---
-# Define 6 key palette colors. All other colors derive from these via
-# dynamic expressions (dd: prefix) in the configuration.
-DOXTR_SEMANTIC_PALETTE = {
-    # Semantic color palette derived from the doxtr logo (doxtr-logo-color-round.png).
-    # The logo features a deep navy-to-teal gradient with bright cyan and warm amber accents.
-    # All other colors in the theme derive from these 6 palette colors via dd: expressions.
-    'primary':   '#183060',   # Deep navy (#183060) — structural, headings, borders
-    'secondary': '#78D8F0',   # Bright cyan (#78D8F0) — accents, highlights, active states
-    'info':      '#60D8F0',   # Lighter cyan (#60D8F0) — info, notes, specs
-    'success':   '#66D98E',   # Fresh green (#66D98E) — hints, tips, decisions
-    'warning':   '#F0A860',   # Warm amber (#F0A860) — warnings, caution
-    'danger':    '#E05050',   # Clear red (#E05050) — danger, error, risk
-    'page':      '#FFFFFF',   # Single source of truth for the page background color
-}
+from doxtr_theme_core.colors import (
+    DOXTR_SEMANTIC_PALETTE,
+    DOXTR_SEMANTIC_PALETTE_DARK_DEFAULTS,
+)
 
 # --- Topic Styling ---
 # Topics are rendered as tcolorbox environments with 45° cutaway corners.
@@ -1303,12 +1299,7 @@ DOXTR_LINKS = {
 }
 
 # The Master Manifest used by __init__.py to cascade configurations
-# Core dark palette defaults — auto-generated at runtime (Plan 05).
-# Only 'page' is hardcoded here; all other keys are luminance-inverted
-# from the light palette during config_inited().
-DOXTR_SEMANTIC_PALETTE_DARK_DEFAULTS = {
-    'page': '#242424',   # Default dark page background (reduces eye strain)
-}
+# DOXTR_SEMANTIC_PALETTE_DARK_DEFAULTS is imported from doxtr_theme_core.colors above.
 
 CORE_CONFIG_MANIFEST = {
     'globals': DOXTR_GLOBALS,

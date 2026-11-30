@@ -180,9 +180,7 @@ VALID_KEYS: Dict[str, Set[str]] = {
     },
 }
 
-# --- Valid keys for user doxtr_fonts entries ---
-# Each entry in the doxtr_fonts dict can use these keys.
-VALID_FONT_KEYS: set = {'dir', 'pattern', 'weights', 'upright', 'bold', 'italic', 'bold_italic', 'options'}
+from doxtr_theme_core.fonts import VALID_FONT_KEYS
 
 # --- Valid keys for typed sections (Task 2.3) ---
 # These validate per-entry configs within containers, admonitions, code, etc.

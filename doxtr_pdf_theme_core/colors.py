@@ -28,7 +28,11 @@ should pass through `safe_cmyk()` to ensure valid RGB float strings.
 from typing import Optional, List, Tuple
 from sphinx.util import logging
 
-from .utils import hex_to_cmyk_string, hex_to_rgb_floats, get_highest_contrast_color
+from doxtr_theme_core.colors import (
+    get_highest_contrast_color,
+    hex_to_cmyk_string,
+    hex_to_rgb_floats,
+)
 
 __all__ = [
     'safe_cmyk',

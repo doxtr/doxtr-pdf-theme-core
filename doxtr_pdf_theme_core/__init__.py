@@ -15,6 +15,15 @@ from sphinx.writers.latex import LaTeXTranslator
 from docutils import nodes
 from docutils.parsers.rst import Directive, directives
 from sphinx.errors import ExtensionError
+from doxtr_theme_core import (
+    StyleBoxDirective,
+    add_config_value_if_missing,
+    enforce_pygments_latex_wcag,
+    get_dark_mode_context,
+    get_dark_palette,
+    is_dark_mode_active,
+    sync_color_scheme,
+)
 
 # --- Import from refactored modules ---
 from .utils import (
@@ -91,7 +100,7 @@ from .dark_file_swap import (
 
 logger = logging.getLogger(__name__)
 
-__version__ = "1.1.11"
+__version__ = "2.0.0"
 
 # Legacy flat-key compat list (remove in v1.1.0)
 _LEGACY_GLOBAL_KEYS = [
@@ -715,195 +724,7 @@ def _build_dark_section(light_merged: dict, dark_overrides_section: dict,
 # and the helpers report an inactive (light) state.
 
 
-def is_dark_mode_active(config) -> bool:
-    """Return True when inline generators should emit *dark-themed* source.
-
-    This is the single decision an inline content generator (e.g. one that
-    builds PlantUML/Mermaid source in memory) should consult to decide whether
-    to switch to dark colours.
-
-    It is ``True`` only when BOTH:
-
-    1. ``doxtr_dark_mode`` is enabled, AND
-    2. the resolved strategy is ``'invert'`` (a genuinely dark page).
-
-    In ``'passthrough'`` mode the dark-mode page is actually light (sepia,
-    solarized, etc.), so light diagram source remains appropriate and this
-    returns ``False`` -- matching the guard used by ``dark_file_swap`` and the
-    image pipeline.
-
-    Args:
-        config: The Sphinx ``config`` object (``app.config``).
-
-    Returns:
-        bool: True if dark-themed source should be generated.
-
-    Example::
-
-        from doxtr_pdf_theme_core import is_dark_mode_active, get_dark_palette
-
-        if is_dark_mode_active(env.config):
-            palette = get_dark_palette(env.config)
-            done_color = palette['primary']
-            page_bg = palette['page']
-    """
-    if not to_bool(getattr(config, 'doxtr_dark_mode', False)):
-        return False
-    strategy = getattr(config, 'doxtr_dark_mode_strategy_resolved', 'invert')
-    return strategy == 'invert'
-
-
-def get_dark_palette(config):
-    """Return the resolved dark semantic palette, or ``None`` when inactive.
-
-    The returned dict is a **copy** of ``config.doxtr_dark_semantic_palette``
-    (safe to mutate) containing the same semantic keys as the light palette
-    (``primary``, ``secondary``, ``info``, ``success``, ``warning``,
-    ``danger``, ``page``), already inverted/merged for the dark page. These
-    are plain ``#RRGGBB`` hex strings suitable for direct use in generated
-    diagram source.
-
-    Returns ``None`` when :func:`is_dark_mode_active` is ``False`` so callers
-    can use a simple ``palette = get_dark_palette(config) or light_palette``
-    idiom.
-
-    Args:
-        config: The Sphinx ``config`` object (``app.config``).
-
-    Returns:
-        dict | None: A copy of the resolved dark palette, or ``None``.
-    """
-    if not is_dark_mode_active(config):
-        return None
-    palette = getattr(config, 'doxtr_dark_semantic_palette', None)
-    if not palette:
-        return None
-    return copy.deepcopy(palette)
-
-
-def get_dark_mode_context(config) -> dict:
-    """Return a one-stop bundle of dark-mode state for inline generators.
-
-    This is the recommended entry point for content-generating extensions. It
-    returns everything needed to theme generated source in a single call,
-    without the extension importing any core internals directly.
-
-    The returned dict always has these keys:
-
-    - ``active`` (bool): result of :func:`is_dark_mode_active`. When ``False``
-      the remaining values reflect the light/default state and generators
-      should keep their normal (light) colours.
-    - ``strategy`` (str): the resolved strategy -- ``'invert'`` or
-      ``'passthrough'`` (``'invert'`` whenever ``active`` is ``True``).
-    - ``palette`` (dict | None): the resolved dark palette (as returned by
-      :func:`get_dark_palette`), or ``None`` when inactive.
-    - ``text_color`` (str | None): ``config.doxtr_dark_text_color`` -- the dark
-      body text colour (e.g. ``'#DBDBDB'``), or ``None`` when inactive.
-    - ``page_color`` (str | None): the dark page background hex, or ``None``.
-    - ``invert_color`` (callable): ``hex_dark_invert`` bound for convenience --
-      ``invert_color('#FF8C00') -> '#...'``. Always present so a generator can
-      soft-invert an arbitrary literal colour that has no palette slot.
-
-    Args:
-        config: The Sphinx ``config`` object (``app.config``).
-
-    Returns:
-        dict: The dark-mode context bundle described above.
-
-    Example::
-
-        from doxtr_pdf_theme_core import get_dark_mode_context
-
-        ctx = get_dark_mode_context(env.config)
-        if ctx['active']:
-            done_color  = ctx['palette']['primary']
-            page_bg     = ctx['page_color']
-            text_color  = ctx['text_color']
-            # A literal accent with no palette slot can still be inverted:
-            accent      = ctx['invert_color']('#FF8C00')
-    """
-    active = is_dark_mode_active(config)
-    if not active:
-        return {
-            'active': False,
-            'strategy': getattr(config, 'doxtr_dark_mode_strategy_resolved', 'invert'),
-            'palette': None,
-            'text_color': None,
-            'page_color': None,
-            'invert_color': hex_dark_invert,
-        }
-    palette = get_dark_palette(config)
-    page_color = palette.get('page') if palette else None
-    return {
-        'active': True,
-        'strategy': 'invert',
-        'palette': palette,
-        'text_color': getattr(config, 'doxtr_dark_text_color', None),
-        'page_color': page_color,
-        'invert_color': hex_dark_invert,
-    }
-
-
-class StyleBoxDirective(Directive):
-    """RST directive for custom styled container boxes.
-
-    Provides the ``.. stylebox:: <container_name>`` directive that wraps
-    content in a named container node.  The container name maps to an entry
-    in ``doxtr_containers`` (or via ``doxtr_container_mapping``) and is
-    rendered as a styled tcolorbox in LaTeX output.
-
-    Usage::
-
-        .. stylebox:: my_container
-           :title: Optional Title
-           :class: extra-css-class
-
-           Content goes here.
-
-    Options:
-        :title:   Override or supply the box title text.  If omitted, the
-                  title defined in the container's config entry is used.
-        :notitle: Suppress the title entirely, even if one is defined in
-                  configuration.
-        :class:   Additional CSS/LaTeX classes appended to the container
-                  node (useful for per-instance overrides in RST).
-        :name:    A reStructuredText reference name for cross-referencing.
-
-    Integration:
-        During the ``doctree-resolved`` phase, ``process_containers_ast``
-        matches container nodes whose classes include a registered container
-        name and wraps them in raw LaTeX ``\\begin{doxtrstyleboxrouter}``
-        environments. The container's style and title_style ``.tex_t``
-        templates control the final appearance.
-    """
-
-    required_arguments = 1
-    optional_arguments = 0
-    final_argument_whitespace = True
-    option_spec = {
-        'name': directives.unchanged,
-        'title': directives.unchanged,
-        'notitle': directives.flag,
-        'class': directives.class_option
-    }
-    has_content = True
-
-    def run(self):
-        self.assert_has_content()
-        container = nodes.container()
-        if self.arguments:
-            container['classes'].extend(self.arguments[0].split())
-        container['classes'].extend(self.options.get('class', []))
-        if 'notitle' in self.options:
-            # Explicit :notitle: sentinel — suppress all title sources including config
-            container['doxtr_stylebox_notitle'] = True
-        else:
-            raw_title = self.options.get('title')
-            if raw_title:
-                container['doxtr_stylebox_title'] = raw_title
-        self.add_name(container)
-        self.state.nested_parse(self.content, self.content_offset, container)
-        return [container]
+# Dark mode helpers and StyleBoxDirective are imported from doxtr_theme_core above.
 
 # AST processors are now imported from .ast_processors module
 # The functions process_containers_ast, process_tables_ast, process_codeblocks_ast,
@@ -1109,6 +930,11 @@ def config_inited(app, config):
     # --- PIPELINE STAGE 1: Merge & Resolve ---
     ctx = _stage_merge_and_resolve(app, config)
 
+    if is_dark_mode_active(config):
+        _raw_cfg = getattr(config, '_raw_config', None) or {}
+        if 'pygments_style' not in _raw_cfg and getattr(config, 'pygments_style', None) in (None, '', 'sphinx', 'default', 'friendly'):
+            config.pygments_style = 'monokai'
+
     # --- Table overflow: resolve config defaults and compute char width ---
     if getattr(config, 'doxtr_enable_table_processor', True):
         _resolve_table_overflow_config(app, config, ctx)
@@ -1193,8 +1019,8 @@ def _stage_merge_and_resolve(app, config):
                 f"{sorted(_unknown_globals_keys)}. Valid keys are 'light' and 'dark'."
             )
 
-    # --- DARK MODE FLAG ---
-    dark_mode = to_bool(getattr(config, 'doxtr_dark_mode', False), default=False)
+    # --- DARK MODE FLAG (sync doxtr_color_scheme <-> doxtr_dark_mode) ---
+    dark_mode = sync_color_scheme(config)
     config.doxtr_dark_mode = dark_mode  # normalise to bool
 
     # Convenience reads from globals
@@ -1736,6 +1562,40 @@ def _stage_merge_and_resolve(app, config):
     }
 
 
+def _enforce_wcag_fg(fg_color, bg_color, wcag_level, color_debug):
+    """Adjust *fg_color* so it meets *wcag_level* contrast against *bg_color*.
+
+    Safely returns *fg_color* unchanged if either input is empty, non-string,
+    an already-converted CMYK/RGB triplet, or an unresolved ``dd:`` token.
+    """
+    if not fg_color or not bg_color or not isinstance(fg_color, str) or not isinstance(bg_color, str):
+        return fg_color
+    bg_base, _ = _split_hex_opacity(bg_color)
+    if not (fg_color.startswith('#') and bg_base and bg_base.startswith('#')):
+        return fg_color
+    return get_highest_contrast_color(
+        fg_color, bg_base, target='foreground',
+        wcag_level=wcag_level, color_debug=color_debug,
+    ) or fg_color
+
+
+def _enforce_wcag_bg(fg_color, bg_color, wcag_level, color_debug):
+    """Adjust *bg_color* so *fg_color* meets *wcag_level* contrast against it.
+
+    Safely returns *bg_color* unchanged if either input is empty, non-string,
+    or not a hex color.
+    """
+    if not fg_color or not bg_color or not isinstance(fg_color, str) or not isinstance(bg_color, str):
+        return bg_color
+    fg_base, _ = _split_hex_opacity(fg_color)
+    if not (fg_base and fg_base.startswith('#') and bg_color.startswith('#')):
+        return bg_color
+    return get_highest_contrast_color(
+        fg_base, bg_color, target='background',
+        wcag_level=wcag_level, color_debug=color_debug,
+    ) or bg_color
+
+
 def _wcag_enforce_title_colors(conf, bg_key_or_color, wcag_level, color_debug,
                                 font_key='title_font_color', icon_key='title_icon_color',
                                 font_default='#FFFFFF', icon_default=None):
@@ -1766,15 +1626,13 @@ def _wcag_enforce_title_colors(conf, bg_key_or_color, wcag_level, color_debug,
 
     # Font color enforcement
     _font = conf.get(font_key) or font_default
-    _font = get_highest_contrast_color(_font, bg_color, target='foreground',
-                                       wcag_level=wcag_level, color_debug=color_debug) or _font
+    _font = _enforce_wcag_fg(_font, bg_color, wcag_level, color_debug)
     conf[f'{font_key}_cmyk'] = safe_cmyk(_font)
 
     # Icon color enforcement
     if icon_key is not None:
         _icon = conf.get(icon_key) or icon_default
-        _icon = get_highest_contrast_color(_icon, bg_color, target='foreground',
-                                           wcag_level=wcag_level, color_debug=color_debug) or _icon
+        _icon = _enforce_wcag_fg(_icon, bg_color, wcag_level, color_debug)
         conf[f'{icon_key}_cmyk'] = safe_cmyk(_icon)
 
 
@@ -1803,8 +1661,10 @@ def _process_box_section(conf_dict, section_name, page_bg, wcag_level, color_deb
     # WCAG contrast enforcement: ensure title text and icon are
     # readable against the title background.
     _wcag_enforce_title_colors(box_conf, _title_bg, wcag_level, color_debug)
-    box_conf['content_background_color_cmyk'] = safe_cmyk(box_conf.get('content_background_color') or '#F0F4FA')
-    box_conf['content_font_color_cmyk'] = safe_cmyk(box_conf.get('content_font_color') or '#1A1A2E')
+    _content_bg = box_conf.get('content_background_color') or '#F0F4FA'
+    _content_fg = _enforce_wcag_fg(box_conf.get('content_font_color') or '#1A1A2E', _content_bg, wcag_level, color_debug)
+    box_conf['content_background_color_cmyk'] = safe_cmyk(_content_bg)
+    box_conf['content_font_color_cmyk'] = safe_cmyk(_content_fg)
     box_conf['border_color_cmyk'] = safe_cmyk(box_conf.get('border_color') or '#3A5A8E')
     box_conf['bottom_frame_color_cmyk'] = safe_cmyk(box_conf.get('bottom_frame_color') or _title_bg)
     box_conf['cutaway_fill_color_cmyk'] = safe_cmyk(box_conf.get('cutaway_fill_color') or page_bg)
@@ -1920,6 +1780,29 @@ def _stage_build_and_render_preamble(app, config, ctx):
         template = env.from_string(preamble_path.read_text(encoding="utf-8"))
         template_vars = {}
 
+        # -----------------------------------------------------------------------
+        # COLOR RESOLUTION — PASS 2
+        # Runs before section emission so intra-section dd:this: references in
+        # containers, tables, title_page, parts, headings, and epigraphs are
+        # resolved prior to WCAG contrast checks and safe_cmyk() conversion.
+        # -----------------------------------------------------------------------
+        for section_name, section_dict in merged_configs.items():
+            resolve_all_colors(
+                section_dict, semantic_palette, page_bg, section_name,
+                theme_defaults, CORE_CONFIG_MANIFEST,
+                getattr(config, 'doxtr_' + section_name, {}),
+                root_config=merged_configs,
+                wcag_level=wcag_level, wcag_color_debug=wcag_color_debug,
+            )
+
+        # Body text hex color (WCAG-enforced against page_bg; reused by tables/figures)
+        if dark_mode:
+            _raw_body_text = getattr(config, 'doxtr_dark_text_color', '#DBDBDB') or '#DBDBDB'
+            _body_text_hex = _enforce_wcag_fg(_raw_body_text, page_bg, wcag_level, wcag_color_debug)
+            config.doxtr_dark_text_color = _body_text_hex
+        else:
+            _body_text_hex = _enforce_wcag_fg('#000000', page_bg, wcag_level, wcag_color_debug)
+
         # --- CONTAINERS ---
         safe_containers = {}
         requested_styles = set()
@@ -1937,19 +1820,23 @@ def _stage_build_and_render_preamble(app, config, ctx):
             # title_background_color (a separate key). Use the actual bg for
             # contrast checks to avoid adjusting against the wrong surface.
             _title_actual_bg = c_conf.get('title_background_color') or t_color
+            _title_bg_base, _ = _split_hex_opacity(_title_actual_bg)
+            _title_bg_for_gen = _title_bg_base or _title_actual_bg
             # If no explicit title_font_color, auto-generate one that contrasts
             # against the title background (passing it as both fg and bg forces
             # the function to produce a contrasting foreground from scratch).
-            _title_font = c_conf.get('title_font_color') or get_highest_contrast_color(_title_actual_bg, _title_actual_bg, target='foreground', wcag_level=wcag_level, color_debug=wcag_color_debug)
-            _title_font = get_highest_contrast_color(_title_font, _title_actual_bg, target='foreground', wcag_level=wcag_level, color_debug=wcag_color_debug) or _title_font
+            _title_font = c_conf.get('title_font_color') or get_highest_contrast_color(_title_bg_for_gen, _title_bg_for_gen, target='foreground', wcag_level=wcag_level, color_debug=wcag_color_debug)
+            _title_font = _enforce_wcag_fg(_title_font, _title_actual_bg, wcag_level, wcag_color_debug)
             c_conf['title_font_color_cmyk'] = safe_cmyk(_title_font)
             _title_icon = c_conf.get('title_icon_color') or c_conf.get('title_font_color') or '#FFFFFF'
-            _title_icon = get_highest_contrast_color(_title_icon, _title_actual_bg, target='foreground', wcag_level=wcag_level, color_debug=wcag_color_debug) or _title_icon
+            _title_icon = _enforce_wcag_fg(_title_icon, _title_actual_bg, wcag_level, wcag_color_debug)
             c_conf['title_icon_color_cmyk'] = safe_cmyk(_title_icon)
-            c_conf['content_font_color_cmyk'] = safe_cmyk(c_conf.get('content_font_color') or '#000000')
             # Fallback to page_bg (not hardcoded #FFFFFF) so containers with
             # unset background match the document page in both light and dark mode.
-            c_conf['content_background_color_cmyk'] = safe_cmyk(c_conf.get('content_background_color') or page_bg)
+            _content_bg = c_conf.get('content_background_color') or page_bg
+            _content_fg = _enforce_wcag_fg(c_conf.get('content_font_color') or '#000000', _content_bg, wcag_level, wcag_color_debug)
+            c_conf['content_font_color_cmyk'] = safe_cmyk(_content_fg)
+            c_conf['content_background_color_cmyk'] = safe_cmyk(_content_bg)
             # Folder-specific color fields (safe for all containers — no-ops if keys absent)
             c_conf['title_background_color_cmyk'] = safe_cmyk(c_conf.get('title_background_color') or c_conf.get('content_background_color') or page_bg)
             c_conf['shadow_color_cmyk'] = safe_cmyk(c_conf.get('shadow_color') or '#C0C0C0')
@@ -1988,12 +1875,18 @@ def _stage_build_and_render_preamble(app, config, ctx):
 
         # --- TABLES ---
         t_conf = tables.get('generic', CORE_CONFIG_MANIFEST.get('tables', {}).get('generic', {}))
-        t_conf['header_background_color_cmyk'] = safe_cmyk(t_conf.get('header_background_color') or '#1E3A8A')
-        t_conf['header_font_color_cmyk'] = safe_cmyk(t_conf.get('header_font_color') or '#FFFFFF')
-        t_conf['row_color_odd_cmyk'] = safe_cmyk(t_conf.get('row_color_odd') or '#F8FAFC')
-        t_conf['row_color_even_cmyk'] = safe_cmyk(t_conf.get('row_color_even') or '#FFFFFF')
-        t_conf['title_background_color_cmyk'] = safe_cmyk(t_conf.get('title_background_color') or '#1E3A8A')
-        t_conf['title_font_color_cmyk'] = safe_cmyk(t_conf.get('title_font_color') or '#FFFFFF')
+        _t_header_bg = t_conf.get('header_background_color') or '#1E3A8A'
+        _t_header_fg = _enforce_wcag_fg(t_conf.get('header_font_color') or '#FFFFFF', _t_header_bg, wcag_level, wcag_color_debug)
+        _t_title_bg = t_conf.get('title_background_color') or '#1E3A8A'
+        _t_title_fg = _enforce_wcag_fg(t_conf.get('title_font_color') or '#FFFFFF', _t_title_bg, wcag_level, wcag_color_debug)
+        _t_row_odd = _enforce_wcag_bg(_body_text_hex, t_conf.get('row_color_odd') or '#F8FAFC', wcag_level, wcag_color_debug)
+        _t_row_even = _enforce_wcag_bg(_body_text_hex, t_conf.get('row_color_even') or '#FFFFFF', wcag_level, wcag_color_debug)
+        t_conf['header_background_color_cmyk'] = safe_cmyk(_t_header_bg)
+        t_conf['header_font_color_cmyk'] = safe_cmyk(_t_header_fg)
+        t_conf['row_color_odd_cmyk'] = safe_cmyk(_t_row_odd)
+        t_conf['row_color_even_cmyk'] = safe_cmyk(_t_row_even)
+        t_conf['title_background_color_cmyk'] = safe_cmyk(_t_title_bg)
+        t_conf['title_font_color_cmyk'] = safe_cmyk(_t_title_fg)
         
         t_conf['title_background_fade_mask_color_cmyk'] = safe_cmyk(t_conf.get('title_background_fade_mask_color') or '#FFFFFF')
         t_conf['title_background_fade_shape'] = t_conf.get('title_background_fade_shape', 'rectangle').lower()
@@ -2034,12 +1927,7 @@ def _stage_build_and_render_preamble(app, config, ctx):
         # \pagecolor/\color subtly affect \topskip calculations, causing
         # different page breaks (and thus different page counts) between modes.
         template_vars['doxtr_emit_pagecolor'] = True
-        if dark_mode:
-            # Maps config.doxtr_dark_text_color (hex) → RGB for preamble template
-            _dark_text_color = getattr(config, 'doxtr_dark_text_color', '#DBDBDB')
-            template_vars['doxtr_body_text_color_cmyk'] = safe_cmyk(_dark_text_color)
-        else:
-            template_vars['doxtr_body_text_color_cmyk'] = safe_cmyk('#000000')
+        template_vars['doxtr_body_text_color_cmyk'] = safe_cmyk(_body_text_hex)
 
         footer_logo = g.get('footer_logo', '')
         if footer_logo and isinstance(footer_logo, str):
@@ -2072,12 +1960,18 @@ def _stage_build_and_render_preamble(app, config, ctx):
         opacity = tp.get('color_opacity', None)
         if opacity is None: opacity = '0.5' if template_vars['doxtr_title_page_background_image'] else '1.0'
         template_vars['doxtr_title_page_color_opacity'] = opacity
-        
+
+        _tp_bg = _split_hex_opacity(tp.get('page_color'))[0] if tp.get('page_color') else page_bg
+        if not (isinstance(_tp_bg, str) and _tp_bg.startswith('#')):
+            _tp_bg = page_bg
+
         for el in ['title', 'subtitle', 'author', 'date', 'release_version']:
             prefix = f'{el}_'
             template_vars[f'doxtr_{el}_font'] = tp.get(f'{prefix}font', None)
             template_vars[f'doxtr_{el}_size'] = tp.get(f'{prefix}size', None)
             color_val = tp.get(f'{prefix}color', None)
+            if color_val:
+                color_val = _enforce_wcag_fg(color_val, _tp_bg, wcag_level, wcag_color_debug)
             template_vars[f'doxtr_{el}_color'] = safe_cmyk(color_val) if color_val else ""
 
         # --- DRAFT ---
@@ -2153,18 +2047,24 @@ def _stage_build_and_render_preamble(app, config, ctx):
                 if color_str:
                     color_str, opacity = _split_hex_opacity(color_str)
                     cmyk = safe_cmyk(color_str)
-                    
+                _part_bg = color_str if (color_str and isinstance(color_str, str) and color_str.startswith('#')) else page_bg
+
+                def _part_fg_cmyk(val):
+                    if not val:
+                        return ""
+                    return safe_cmyk(_enforce_wcag_fg(val, _part_bg, wcag_level, wcag_color_debug))
+
                 processed_part_bgs[p_num] = {
                     'image': img, 'background_color_cmyk': cmyk, 'opacity': opacity,
-                    'epigraph_color_cmyk': safe_cmyk(p_conf.get('epigraph_color')) if p_conf.get('epigraph_color') else "",
-                    'epigraph_author_color_cmyk': safe_cmyk(p_conf.get('epigraph_author_color')) if p_conf.get('epigraph_author_color') else "",
-                    'font_color_cmyk': safe_cmyk(p_conf.get('font_color')) if p_conf.get('font_color') else "",
+                    'epigraph_color_cmyk': _part_fg_cmyk(p_conf.get('epigraph_color')),
+                    'epigraph_author_color_cmyk': _part_fg_cmyk(p_conf.get('epigraph_author_color')),
+                    'font_color_cmyk': _part_fg_cmyk(p_conf.get('font_color')),
                     'font': p_conf.get('font', None), 'size': p_conf.get('size', None),
-                    'number_color_cmyk': safe_cmyk(p_conf.get('number_color')) if p_conf.get('number_color') else "",
+                    'number_color_cmyk': _part_fg_cmyk(p_conf.get('number_color')),
                     'number_font': p_conf.get('number_font', None), 'number_size': p_conf.get('number_size', None),
-                    'number_part_color_cmyk': safe_cmyk(p_conf.get('number_part_color')) if p_conf.get('number_part_color') else "",
+                    'number_part_color_cmyk': _part_fg_cmyk(p_conf.get('number_part_color')),
                     'number_part_font': p_conf.get('number_part_font', None), 'number_part_size': p_conf.get('number_part_size', None),
-                    'number_number_color_cmyk': safe_cmyk(p_conf.get('number_number_color')) if p_conf.get('number_number_color') else "",
+                    'number_number_color_cmyk': _part_fg_cmyk(p_conf.get('number_number_color')),
                     'number_number_font': p_conf.get('number_number_font', None), 'number_number_size': p_conf.get('number_number_size', None),
                 }
         template_vars['doxtr_part_backgrounds'] = processed_part_bgs
@@ -2181,7 +2081,7 @@ def _stage_build_and_render_preamble(app, config, ctx):
             # hex_dark_invert becomes #242424 — the same as the dark page bg,
             # making the text invisible. Auto-adjust to meet contrast threshold.
             if c_val:
-                c_val = get_highest_contrast_color(c_val, page_bg, target='foreground', wcag_level=wcag_level, color_debug=wcag_color_debug) or c_val
+                c_val = _enforce_wcag_fg(c_val, page_bg, wcag_level, wcag_color_debug)
             template_vars[f'doxtr_{el}_color'] = safe_cmyk(c_val) if c_val else ""
 
         # --- HEADING PROVENANCE: track which per-level font/color/size/margin_space keys
@@ -2254,6 +2154,8 @@ def _stage_build_and_render_preamble(app, config, ctx):
                     f"headings.{el}.color after two-pass resolution. "
                     f"Check for circular references or invalid dd: syntax."
                 )
+            if hc:
+                hc = _enforce_wcag_fg(hc, page_bg, wcag_level, wcag_color_debug)
             template_vars[f'doxtr_{el}_color'] = safe_cmyk(hc) if hc else ""
             
             template_vars[f'doxtr_{el}_number_font'] = el_dict.get('number_font', None)
@@ -2266,6 +2168,8 @@ def _stage_build_and_render_preamble(app, config, ctx):
                     f"headings.{el}.number_color after two-pass resolution. "
                     f"Check for circular references or invalid dd: syntax."
                 )
+            if hnc:
+                hnc = _enforce_wcag_fg(hnc, page_bg, wcag_level, wcag_color_debug)
             template_vars[f'doxtr_{el}_number_color'] = safe_cmyk(hnc) if hnc else ""
             
             hlc = el_dict.get('line_color', None)
@@ -2305,6 +2209,8 @@ def _stage_build_and_render_preamble(app, config, ctx):
                 f"epigraphs.color after two-pass resolution. "
                 f"Check for circular references or invalid dd: syntax."
             )
+        if ec:
+            ec = _enforce_wcag_fg(ec, page_bg, wcag_level, wcag_color_debug)
         template_vars['doxtr_epigraph_color'] = safe_cmyk(ec) if ec else ""
         
         template_vars['doxtr_epigraph_author_font'] = epigraphs.get('author_font', None)
@@ -2317,6 +2223,8 @@ def _stage_build_and_render_preamble(app, config, ctx):
                 f"epigraphs.author_color after two-pass resolution. "
                 f"Check for circular references or invalid dd: syntax."
             )
+        if eac:
+            eac = _enforce_wcag_fg(eac, page_bg, wcag_level, wcag_color_debug)
         template_vars['doxtr_epigraph_author_color'] = safe_cmyk(eac) if eac else ""
 
         for idx, level in enumerate(['part', 'chapter', 'section', 'subsection', 'subsubsection']):
@@ -2338,7 +2246,8 @@ def _stage_build_and_render_preamble(app, config, ctx):
                             f"epigraphs.{level}.{prop} after two-pass resolution. "
                             f"Check for circular references or invalid dd: syntax."
                         )
-                    val = safe_cmyk(val)
+                    # Note: _enforce_wcag_fg skips already-converted RGB strings inherited from parent levels.
+                    val = safe_cmyk(_enforce_wcag_fg(val, page_bg, wcag_level, wcag_color_debug))
                 template_vars[f'doxtr_{level}_epigraph_{prop}'] = val
 
         # --- TEXT INHERITANCE LOGIC ---
@@ -2374,23 +2283,7 @@ def _stage_build_and_render_preamble(app, config, ctx):
             if not template_vars.get(f'doxtr_part_number_part_{prop}'): template_vars[f'doxtr_part_number_part_{prop}'] = template_vars.get(f'doxtr_part_number_{prop}')
             if not template_vars.get(f'doxtr_part_number_number_{prop}'): template_vars[f'doxtr_part_number_number_{prop}'] = template_vars.get(f'doxtr_part_number_{prop}')
 
-        # -----------------------------------------------------------------------
-        # COLOR RESOLUTION — PASS 2
-        # Catches intra-section dd:this: cross-references where key iteration
-        # order left values unresolved in Pass 1 (e.g. dd:this:title_background_color
-        # iterated before title_background_color was resolved).
-        # NOTE: The TEXT INHERITANCE LOGIC above operates on template_vars (CMYK
-        # strings), not on merged_configs.  Pass 2 does not benefit from
-        # inheritance propagation; merged_configs is unchanged by that block.
-        # -----------------------------------------------------------------------
-        for section_name, section_dict in merged_configs.items():
-            resolve_all_colors(
-                section_dict, semantic_palette, page_bg, section_name,
-                theme_defaults, CORE_CONFIG_MANIFEST,
-                getattr(config, 'doxtr_' + section_name, {}),
-                root_config=merged_configs,
-                wcag_level=wcag_level, wcag_color_debug=wcag_color_debug,
-            )
+        # NOTE: Color Resolution Pass 2 already ran at the top of Stage 2 (before Containers).
 
         # --- ADMONITIONS ---
         admon_types = list(CORE_ADMONITION_TYPES)  # start from the canonical core list
@@ -2436,6 +2329,30 @@ def _stage_build_and_render_preamble(app, config, ctx):
             safe_icon_color = get_highest_contrast_color(caution_bg, caution_box_bg, wcag_level=wcag_level, color_debug=wcag_color_debug)
             template_vars['doxtr_admonition_caution_title_icon_color'] = safe_icon_color
             template_vars['doxtr_admonition_caution_title_icon_color_cmyk'] = safe_cmyk(safe_icon_color)
+
+        for t in admon_types:
+            _adm_title_bg = template_vars.get(f'doxtr_admonition_{t}_title_background_color')
+            _adm_icon_bg = template_vars.get(f'doxtr_admonition_{t}_title_icon_box_background_color') or _adm_title_bg
+            _adm_content_bg = template_vars.get(f'doxtr_admonition_{t}_content_background_color') or page_bg
+            _adm_nested_bg = template_vars.get(f'doxtr_admonition_{t}_content_background_color_nested')
+
+            for _fg_prop, _bg_surface in (
+                ('title_font_color', _adm_title_bg),
+                ('title_icon_color', _adm_icon_bg),
+                ('content_font_color', _adm_content_bg),
+            ):
+                _fg_val = template_vars.get(f'doxtr_admonition_{t}_{_fg_prop}')
+                if _fg_val:
+                    _fg_adj = _enforce_wcag_fg(_fg_val, _bg_surface, wcag_level, wcag_color_debug)
+                    template_vars[f'doxtr_admonition_{t}_{_fg_prop}'] = _fg_adj
+                    template_vars[f'doxtr_admonition_{t}_{_fg_prop}_cmyk'] = safe_cmyk(_fg_adj)
+
+            _adm_content_fg = template_vars.get(f'doxtr_admonition_{t}_content_font_color')
+            if _adm_nested_bg and _adm_content_fg:
+                _nested_adj = _enforce_wcag_bg(_adm_content_fg, _adm_nested_bg, wcag_level, wcag_color_debug)
+                template_vars[f'doxtr_admonition_{t}_content_background_color_nested'] = _nested_adj
+                template_vars[f'doxtr_admonition_{t}_content_background_color_nested_cmyk'] = safe_cmyk(_nested_adj)
+
         template_vars['doxtr_admon_styles_map'] = admon_styles_map
 
         # --- NEEDS ---
@@ -2479,6 +2396,22 @@ def _stage_build_and_render_preamble(app, config, ctx):
                 template_vars[f'doxtr_need_{t}_{p}'] = val
                 if p.endswith('_color'): 
                     template_vars[f'doxtr_need_{t}_{p}_cmyk'] = safe_cmyk(val)
+
+            _need_title_bg = template_vars.get(f'doxtr_need_{t}_title_background_color') or page_bg
+            _need_meta_bg = template_vars.get(f'doxtr_need_{t}_metadata_background_color') or page_bg
+            _need_content_bg = template_vars.get(f'doxtr_need_{t}_content_background_color') or page_bg
+            for _fg_prop, _bg_surface in (
+                ('title_color', _need_title_bg),
+                ('title_icon_color', _need_title_bg),
+                ('metadata_font_color', _need_meta_bg),
+                ('metadata_key_color', _need_meta_bg),
+                ('content_font_color', _need_content_bg),
+            ):
+                _fg_val = template_vars.get(f'doxtr_need_{t}_{_fg_prop}')
+                if _fg_val:
+                    _fg_adj = _enforce_wcag_fg(_fg_val, _bg_surface, wcag_level, wcag_color_debug)
+                    template_vars[f'doxtr_need_{t}_{_fg_prop}'] = _fg_adj
+                    template_vars[f'doxtr_need_{t}_{_fg_prop}_cmyk'] = safe_cmyk(_fg_adj)
 
             v_pos = t_dict.get('title_vertical_position', gen_dict.get('title_vertical_position', needs.get('title_vertical_position', None)))
             manual_raise = t_dict.get('title_icon_raise', gen_dict.get('title_icon_raise', needs.get('title_icon_raise', None)))
@@ -2583,8 +2516,10 @@ def _stage_build_and_render_preamble(app, config, ctx):
 
         # 5.5 Figure Resolution
         f_conf = figures.get('generic', CORE_CONFIG_MANIFEST.get('figures', {}).get('generic', {}))
-        f_conf['caption_background_color_cmyk'] = safe_cmyk(f_conf.get('caption_background_color') or '#FFFFFF')
-        f_conf['caption_font_color_cmyk'] = safe_cmyk(f_conf.get('caption_font_color') or '#000000')
+        _f_bg = f_conf.get('caption_background_color') or page_bg
+        _f_fg = _enforce_wcag_fg(f_conf.get('caption_font_color') or _body_text_hex, _f_bg, wcag_level, wcag_color_debug)
+        f_conf['caption_background_color_cmyk'] = safe_cmyk(_f_bg)
+        f_conf['caption_font_color_cmyk'] = safe_cmyk(_f_fg)
 
         f_style_name = f_conf.get('style', DEFAULT_STYLE_NAME)
         template_vars['doxtr_rendered_figures'] = resolve_and_render_template(
@@ -2600,10 +2535,14 @@ def _stage_build_and_render_preamble(app, config, ctx):
 
         for lang, conf in code_conf.items():
             gen = code_conf['generic']
-            conf['title_background_color_cmyk'] = safe_cmyk(conf.get('title_background_color') or gen.get('title_background_color', '#1E3A8A'))
-            conf['title_font_color_cmyk'] = safe_cmyk(conf.get('title_font_color') or gen.get('title_font_color', '#FFFFFF'))
-            conf['content_background_color_cmyk'] = safe_cmyk(conf.get('content_background_color') or gen.get('content_background_color', '#F8FAFC'))
-            conf['content_font_color_cmyk'] = safe_cmyk(conf.get('content_font_color') or gen.get('content_font_color', '#0F172A'))
+            _code_title_bg = conf.get('title_background_color') or gen.get('title_background_color', '#1E3A8A')
+            _code_title_fg = _enforce_wcag_fg(conf.get('title_font_color') or gen.get('title_font_color', '#FFFFFF'), _code_title_bg, wcag_level, wcag_color_debug)
+            _code_content_bg = conf.get('content_background_color') or gen.get('content_background_color', '#F8FAFC')
+            _code_content_fg = _enforce_wcag_fg(conf.get('content_font_color') or gen.get('content_font_color', '#0F172A'), _code_content_bg, wcag_level, wcag_color_debug)
+            conf['title_background_color_cmyk'] = safe_cmyk(_code_title_bg)
+            conf['title_font_color_cmyk'] = safe_cmyk(_code_title_fg)
+            conf['content_background_color_cmyk'] = safe_cmyk(_code_content_bg)
+            conf['content_font_color_cmyk'] = safe_cmyk(_code_content_fg)
             conf['border_color_cmyk'] = safe_cmyk(conf.get('border_color') or gen.get('border_color', '#1E3A8A'))
 
             conf['border_width'] = conf.get('border_width', gen.get('border_width', '1pt'))
@@ -2622,15 +2561,17 @@ def _stage_build_and_render_preamble(app, config, ctx):
                     config.latex_additional_files.append(conf['icon'])
                 conf['icon'] = f"\\includegraphics[height=1em, keepaspectratio]{{{os.path.basename(conf['icon'])}}}"
                 
-            icon_color = conf.get('icon_color', gen.get('icon_color', '')) or conf.get('title_font_color', gen.get('title_font_color', '#FFFFFF'))
+            icon_color = conf.get('icon_color', gen.get('icon_color', '')) or _code_title_fg
             # WCAG contrast enforcement: ensure code icon is readable against
             # title background. After dark inversion both colors may shift to
             # similar luminance values, making the icon invisible.
-            _code_title_bg = conf.get('title_background_color', gen.get('title_background_color', '#183060'))
-            icon_color = get_highest_contrast_color(icon_color, _code_title_bg, target='foreground', wcag_level=wcag_level, color_debug=wcag_color_debug) or icon_color
+            icon_color = _enforce_wcag_fg(icon_color, _code_title_bg, wcag_level, wcag_color_debug)
             conf['icon_color_cmyk'] = safe_cmyk(icon_color)
             conf['icon_size'] = conf.get('icon_size', gen.get('icon_size', ''))
             conf['icon_position'] = conf.get('icon_position', gen.get('icon_position', 'after_mac_dots'))
+
+        config._doxtr_resolved_code_bg = code_conf['generic'].get('content_background_color') or '#F8FAFC'
+        config._doxtr_resolved_wcag_debug = wcag_color_debug
 
         c_style_name = code_conf.get('generic', {}).get('style', DEFAULT_STYLE_NAME)
         template_vars['doxtr_rendered_code'] = resolve_and_render_template(
@@ -2648,10 +2589,13 @@ def _stage_build_and_render_preamble(app, config, ctx):
         # colors may shift to similar luminance, making text/icons invisible.
         _wcag_enforce_title_colors(s_conf, _s_title_bg, wcag_level, wcag_color_debug,
                                    icon_default='#78D8F0')
-        s_conf['content_background_color_cmyk'] = safe_cmyk(s_conf.get('content_background_color') or '#F0F8FF')
-        s_conf['content_font_color_cmyk'] = safe_cmyk(s_conf.get('content_font_color') or '#1A1A2E')
+        _s_content_bg = s_conf.get('content_background_color') or '#F0F8FF'
+        _s_content_fg = _enforce_wcag_fg(s_conf.get('content_font_color') or '#1A1A2E', _s_content_bg, wcag_level, wcag_color_debug)
+        _s_sub_fg = _enforce_wcag_fg(s_conf.get('subtitle_font_color') or '#306090', _s_content_bg, wcag_level, wcag_color_debug)
+        s_conf['content_background_color_cmyk'] = safe_cmyk(_s_content_bg)
+        s_conf['content_font_color_cmyk'] = safe_cmyk(_s_content_fg)
         s_conf['border_color_cmyk'] = safe_cmyk(s_conf.get('border_color') or '#184878')
-        s_conf['subtitle_font_color_cmyk'] = safe_cmyk(s_conf.get('subtitle_font_color') or '#306090')
+        s_conf['subtitle_font_color_cmyk'] = safe_cmyk(_s_sub_fg)
         s_conf.setdefault('border_radius', '4pt')
         s_conf.setdefault('border_width', '0.8pt')
         s_conf.setdefault('width', '')
@@ -2675,9 +2619,12 @@ def _stage_build_and_render_preamble(app, config, ctx):
 
         # 8. Highlights Resolution
         h_conf = highlights.copy()
-        h_conf['title_font_color_cmyk'] = safe_cmyk(h_conf.get('title_font_color') or '#8B6914')
-        h_conf['content_background_color_cmyk'] = safe_cmyk(h_conf.get('content_background_color') or '#FFF8DC')
-        h_conf['content_font_color_cmyk'] = safe_cmyk(h_conf.get('content_font_color') or '#1A1A2E')
+        _h_bg = h_conf.get('content_background_color') or '#FFF8DC'
+        _h_title_fg = _enforce_wcag_fg(h_conf.get('title_font_color') or '#8B6914', _h_bg, wcag_level, wcag_color_debug)
+        _h_content_fg = _enforce_wcag_fg(h_conf.get('content_font_color') or '#1A1A2E', _h_bg, wcag_level, wcag_color_debug)
+        h_conf['title_font_color_cmyk'] = safe_cmyk(_h_title_fg)
+        h_conf['content_background_color_cmyk'] = safe_cmyk(_h_bg)
+        h_conf['content_font_color_cmyk'] = safe_cmyk(_h_content_fg)
         h_conf['border_color_cmyk'] = safe_cmyk(h_conf.get('border_color') or '#8B6914')
         h_conf.setdefault('title_text', 'Highlights')
         h_conf.setdefault('title_icon', '')
@@ -2710,8 +2657,10 @@ def _stage_build_and_render_preamble(app, config, ctx):
         # enforcement with icon_key=None. This sets td_conf['title_font_color_cmyk'].
         _wcag_enforce_title_colors(td_conf, _td_title_bg, wcag_level, wcag_color_debug,
                                    icon_key=None)
-        td_conf['content_background_color_cmyk'] = safe_cmyk(td_conf.get('content_background_color') or '#FBE9E7')
-        td_conf['content_font_color_cmyk'] = safe_cmyk(td_conf.get('content_font_color') or '#1A1A2E')
+        _td_content_bg = td_conf.get('content_background_color') or '#FBE9E7'
+        _td_content_fg = _enforce_wcag_fg(td_conf.get('content_font_color') or '#1A1A2E', _td_content_bg, wcag_level, wcag_color_debug)
+        td_conf['content_background_color_cmyk'] = safe_cmyk(_td_content_bg)
+        td_conf['content_font_color_cmyk'] = safe_cmyk(_td_content_fg)
         td_conf.setdefault('title_icon', '')
         td_conf.setdefault('title_font', 'Montserrat')
         td_conf.setdefault('title_font_size', r'\large\bfseries')
@@ -3065,19 +3014,14 @@ def _stage_assemble_output(app, config, ctx):
         outer_color_hex = ''
 
     # --- WCAG contrast enforcement for link colors against page background ---
-    # In dark mode or when page adaptation is active, resolved link colors may
-    # not have sufficient contrast against the page background. Apply
-    # get_highest_contrast_color to ensure readability.
-    if (dark_mode or adapt_to_page) and inner_color_hex:
-        _adjusted = get_highest_contrast_color(
-            inner_color_hex, page_bg, target='foreground',
-            wcag_level=wcag_level, color_debug=wcag_color_debug)
-        inner_color_hex = _adjusted if _adjusted else inner_color_hex
-    if (dark_mode or adapt_to_page) and outer_color_hex:
-        _adjusted = get_highest_contrast_color(
-            outer_color_hex, page_bg, target='foreground',
-            wcag_level=wcag_level, color_debug=wcag_color_debug)
-        outer_color_hex = _adjusted if _adjusted else outer_color_hex
+    # Enforce in both light and dark modes so link colors always remain
+    # readable against page_bg.
+    if inner_color_hex:
+        inner_color_hex = _enforce_wcag_fg(
+            inner_color_hex, page_bg, wcag_level, wcag_color_debug)
+    if outer_color_hex:
+        outer_color_hex = _enforce_wcag_fg(
+            outer_color_hex, page_bg, wcag_level, wcag_color_debug)
 
     if inner_color_hex or outer_color_hex:
         current_sphinxsetup = config.latex_elements.get('sphinxsetup', '')
@@ -3238,8 +3182,29 @@ def build_finished(app, exception):
                    metadata generation.
     """
     if exception is not None or app.builder.name != 'latex': return
+    outdir = Path(app.builder.outdir)
     xmp_content = f"\\Title{{{app.config.project}}}\n\\Author{{{app.config.author}}}\n"
-    Path(app.builder.outdir).joinpath(f"{get_safe_filename(app.config.project)}.xmpdata").write_text(xmp_content, encoding='utf-8')
+    outdir.joinpath(f"{get_safe_filename(app.config.project)}.xmpdata").write_text(xmp_content, encoding='utf-8')
+    sty_path = outdir / 'sphinxhighlight.sty'
+    if sty_path.is_file():
+        code_bg = (
+            getattr(app.config, '_doxtr_resolved_code_bg', None)
+            or getattr(app.config, 'doxtr_page_background', None)
+            or '#FFFFFF'
+        )
+        pyg_wcag = float(
+            getattr(app.config, 'doxtr_pygments_wcag_level', None)
+            or getattr(app.config, 'doxtr_wcag_level', None)
+            or 4.5
+        )
+        sty_orig = sty_path.read_text(encoding='utf-8', errors='ignore')
+        sty_rewritten = enforce_pygments_latex_wcag(
+            sty_orig,
+            code_bg,
+            wcag_level=pyg_wcag,
+            color_debug=bool(getattr(app.config, '_doxtr_resolved_wcag_debug', False)),
+        )
+        sty_path.write_text(sty_rewritten, encoding='utf-8')
 
 def setup(app):
     # Patch LaTeXTranslator to normalise admonition environment names.
@@ -3261,185 +3226,91 @@ def setup(app):
         LaTeXTranslator.visit_admonition = _custom_visit_admonition
         LaTeXTranslator._doxtr_patched = True
 
-    app.add_directive('stylebox', StyleBoxDirective)
+    app.setup_extension('doxtr_theme_core')
 
-    # Core Foundation Layers
-    app.add_config_value('doxtr_theme_defaults', {}, 'env')
-    app.add_config_value('doxtr_theme_style_paths', [], 'env')
-    # Override directories for .sty files — theme authors and users can supply replacement
-    # sphinxlatexstyleheadings.sty / sphinxlatexstylepage.sty by listing the containing
-    # directory here. Paths relative to confdir are resolved automatically.
-    app.add_config_value('doxtr_sty_override_paths', [], 'env')
-    # Override directory for preamble.tex_t — allows theme authors and users to replace
-    # the core LaTeX document structure without forking the core. Set this to a path
-    # (relative to confdir or srcdir) that contains a preamble.tex_t file.
-    # Themes can also place preamble/preamble.tex_t inside any doxtr_theme_style_paths entry.
-    app.add_config_value('doxtr_preamble_path', None, 'env')
+    def _safe_cfg(name, default, rebuild='env'):
+        add_config_value_if_missing(app, name, default, rebuild)
 
-    # Strict mode: raises ExtensionError on missing templates instead of using fallbacks
-    app.add_config_value('doxtr_strict_mode', False, 'env')
-    # Template cache: caches compiled Jinja2 templates to avoid redundant parsing
-    app.add_config_value('doxtr_cache_templates', True, 'env')
-    # Semantic color system palette
-    app.add_config_value('doxtr_semantic_palette', {}, 'env')
+    # Core Foundation Layers (shared keys already registered by doxtr_theme_core safely skipped)
+    _safe_cfg('doxtr_theme_defaults', {}, 'env')
+    _safe_cfg('doxtr_theme_style_paths', [], 'env')
+    _safe_cfg('doxtr_sty_override_paths', [], 'env')
+    _safe_cfg('doxtr_preamble_path', None, 'env')
 
-    # Deprecated compat: doxtr_page_background → doxtr_semantic_palette['page']
-    # Remove in v1.1.0
-    app.add_config_value('doxtr_page_background', None, 'env')
-    
-    # Automatically register ALL globals so Sphinx never throws "Unknown Config" warnings!
-    app.add_config_value('doxtr_globals', {}, 'env')
-    app.add_config_value('doxtr_dark_overrides', {}, 'env')
-    # Dark mode: activates the parallel dark config stack.
-    # Can be set at build time: sphinx-build -D doxtr_dark_mode=1 ...
-    app.add_config_value('doxtr_dark_mode', False, 'env')
-    # Dark mode body text color — derived from hex_dark_invert('#000000') by default.
-    # Users/themes can override to control dark-mode text appearance.
-    app.add_config_value('doxtr_dark_text_color', None, 'env')
-    # Dark mode color strategy: 'auto' (default), 'invert', or 'passthrough'.
-    # 'auto' detects page luminance and chooses 'invert' for dark pages (<0.35)
-    # or 'passthrough' for light pages (≥0.35). 'invert' forces hex_dark_invert
-    # on all colors (current behavior). 'passthrough' skips inversion entirely —
-    # only dd: expressions and dark_overrides provide differentiation, suitable
-    # for solarized/sepia/cream alternative themes with light backgrounds.
-    app.add_config_value('doxtr_dark_mode_strategy', 'auto', 'env')
-    # Resolved strategy (computed by config_inited from 'auto' detection or
-    # explicit user value). Registered so it survives Sphinx environment pickling
-    # across incremental builds. Read by build-finished hooks.
-    app.add_config_value('doxtr_dark_mode_strategy_resolved', 'invert', 'env')
-    # Dark palette computed by config_inited from the semantic palette and user overrides.
-    # Must be registered so Sphinx serialises it into the pickled environment; without
-    # registration it is lost on incremental rebuilds and _recolour_dark_images falls
-    # back silently to the hardcoded page default.
-    app.add_config_value('doxtr_dark_semantic_palette', {}, 'env')
-    # Both are True by default; only apply when doxtr_dark_mode is True.
-    # Set False to disable that processing path entirely.
-    app.add_config_value('doxtr_dark_recolor_grayscale', True, 'env')
-    app.add_config_value('doxtr_dark_invert_color_images', True, 'env')
-    # Brightness threshold for color image lightness inversion.
-    # Mean sRGB luminance (0.0–1.0). Color images above this threshold are
-    # considered too bright for the dark page background and have their
-    # lightness channel inverted. Default 0.65 catches white-background
-    # diagrams (PlantUML, flowcharts, charts) while leaving mid-tone and
-    # dark images untouched.
-    app.add_config_value('doxtr_dark_image_brightness_threshold', 0.65, 'env')
-    # Glob patterns matched against image filenames in outdir.
-    # Matching images are excluded from all image processing (dark mode AND
-    # page adaptation). Use for extension-generated images where :class: is
-    # unavailable (e.g. PlantUML: ['plantuml-*.png']).
-    app.add_config_value('doxtr_image_exclude_patterns', [], 'env')
-    # Deprecated alias — use doxtr_image_exclude_patterns instead. Remove in v1.1.0.
-    app.add_config_value('doxtr_dark_image_exclude_patterns', [], 'env')
-    # Page adaptation: automatically shift all theme colors to maintain their
-    # intended relationships when the page background differs from the theme's
-    # designed-for background. Uses luminance-proportional remapping with
-    # directional compression.
-    # Values: 'auto' (adapt when page differs by >0.05 luminance),
-    #          True (force adaptation), False (disable adaptation).
-    # In 'auto' mode, a proactive logger.info hint is emitted when the page
-    # differs significantly but adaptation is not active.
-    app.add_config_value('doxtr_adapt_colors_to_page', 'auto', 'env')
-    # Image background adaptation: replace white image backgrounds with the
-    # page background color when page adaptation is active. Uses flood-fill
-    # from image borders to detect background regions only.
-    # Only active when doxtr_adapt_colors_to_page is active AND page != #FFFFFF.
-    app.add_config_value('doxtr_adapt_image_backgrounds', True, 'env')
-    # White detection fuzz for image background adaptation (0–255).
-    # Pixels with all RGB channels >= (255 - fuzz) are considered "white".
-    # Default 5 catches anti-aliased edges and minor compression artifacts.
-    app.add_config_value('doxtr_adapt_image_white_fuzz', _ADAPT_IMAGE_WHITE_FUZZ_DEFAULT, 'env')
-    # Number of parallel workers for image processing (dark mode + page adaptation).
-    # 'auto' or 0: min(cpu_count, 8). 1: sequential (no pool overhead).
-    # N > 1: use N parallel workers via ProcessPoolExecutor.
-    app.add_config_value('doxtr_image_parallel_workers', 'auto', 'env')
-    # Adaptation state dict set by config_inited — exposes active/designed_page/
-    # compress_dark/compress_light for child themes and image processing hooks.
-    app.add_config_value('doxtr_adaptation_state', {}, 'env')
-    # One-version compat: register all old flat keys so Sphinx doesn't throw
-    # "Unknown config value" for users/themes still using the old API.
-    # Remove in v1.1.0.
+    _safe_cfg('doxtr_strict_mode', False, 'env')
+    _safe_cfg('doxtr_cache_templates', True, 'env')
+    _safe_cfg('doxtr_semantic_palette', {}, 'env')
+
+    _safe_cfg('doxtr_page_background', None, 'env')
+
+    _safe_cfg('doxtr_globals', {}, 'env')
+    _safe_cfg('doxtr_dark_overrides', {}, 'env')
+    _safe_cfg('doxtr_color_scheme', 'auto', 'env')
+    _safe_cfg('doxtr_dark_mode', False, 'env')
+    _safe_cfg('doxtr_dark_text_color', None, 'env')
+    _safe_cfg('doxtr_dark_mode_strategy', 'auto', 'env')
+    _safe_cfg('doxtr_dark_mode_strategy_resolved', 'invert', 'env')
+    _safe_cfg('doxtr_dark_semantic_palette', {}, 'env')
+    _safe_cfg('doxtr_dark_recolor_grayscale', True, 'env')
+    _safe_cfg('doxtr_dark_invert_color_images', True, 'env')
+    _safe_cfg('doxtr_dark_image_brightness_threshold', 0.65, 'env')
+    _safe_cfg('doxtr_image_exclude_patterns', [], 'env')
+    _safe_cfg('doxtr_dark_image_exclude_patterns', [], 'env')
+    _safe_cfg('doxtr_adapt_colors_to_page', 'auto', 'env')
+    _safe_cfg('doxtr_adapt_image_backgrounds', True, 'env')
+    _safe_cfg('doxtr_adapt_image_white_fuzz', _ADAPT_IMAGE_WHITE_FUZZ_DEFAULT, 'env')
+    _safe_cfg('doxtr_image_parallel_workers', 'auto', 'env')
+    _safe_cfg('doxtr_adaptation_state', {}, 'env')
     for _legacy_key in _LEGACY_GLOBAL_KEYS:
-        app.add_config_value(f'doxtr_{_legacy_key}', None, 'env')
+        _safe_cfg(f'doxtr_{_legacy_key}', None, 'env')
         
-    # Register the nested dictionary configurations
     for conf_dict in ['title_page', 'headings', 'parts', 'epigraphs', 'draft', 'microtype', 'containers', 'tables', 'figures', 'code', 'admonitions', 'needs', 'sidebar', 'highlights', 'topic', 'contents', 'todo', 'toc', 'bibliography', 'index', 'glossary', 'links']:
-        app.add_config_value(f'doxtr_{conf_dict}', {}, 'env')
+        _safe_cfg(f'doxtr_{conf_dict}', {}, 'env')
 
-    # Auto-register config values for style types already registered via
-    # register_style_type() at import time (i.e. before setup() is called).
-    # Theme authors who call register_style_type() inside their own setup()
-    # (which runs after core setup()) must also call
-    # app.add_config_value(f'doxtr_{name}', {}, 'env') themselves.
     for _st in _custom_style_types:
-        _attr = f"doxtr_{_st['name']}"
-        try:
-            app.add_config_value(_attr, {}, 'env')
-        except Exception:
-            pass  # already registered (e.g. setup() called twice)
+        _safe_cfg(f"doxtr_{_st['name']}", {}, 'env')
 
-    # Container name mapping: maps RST class names to registered container styles.
-    # Enables theme switching without changing source documents.
-    # Example: doxtr_container_mapping = {"terminal": "lcars-terminal"}
-    app.add_config_value('doxtr_container_mapping', {}, 'env')
+    _safe_cfg('doxtr_container_mapping', {}, 'env')
+    _safe_cfg('doxtr_fonts', {}, 'env')
+    _safe_cfg('doxtr_patch_admonition_translator', True, 'env')
 
-    # Font registration: users can declaratively register custom font families.
-    # See 'doxtr_fonts' in the configuration reference for the full schema.
-    app.add_config_value('doxtr_fonts', {}, 'env')
-
-    # LaTeXTranslator admonition patch: set False if your theme defines
-    # per-type LaTeX environments (note, warning, etc.) and does not need
-    # the normalisation to a single 'admonition' environment.
-    app.add_config_value('doxtr_patch_admonition_translator', True, 'env')
-
-    # Per-processor disable flags: set False to skip individual AST processors.
-    # Useful for debugging or when a theme provides its own AST handling.
-    app.add_config_value('doxtr_enable_container_processor', True, 'env')
-    app.add_config_value('doxtr_enable_table_processor', True, 'env')
-    app.add_config_value('doxtr_enable_codeblock_processor', True, 'env')
-    app.add_config_value('doxtr_enable_epigraph_processor', True, 'env')
-    app.add_config_value('doxtr_enable_sidebar_processor', True, 'env')
-    app.add_config_value('doxtr_enable_highlights_processor', True, 'env')
-    app.add_config_value('doxtr_enable_needs_processor', True, 'env')
-    app.add_config_value('doxtr_enable_topics_processor', True, 'env')
-    # Enable/disable the todo AST processor (styles the sphinx.ext.todo
-    # `.. todo::` directive as a ddtodobox tcolorbox).
-    app.add_config_value('doxtr_enable_todo_processor', True, 'env')
-    app.add_config_value('doxtr_enable_landscape_processor', True, 'env')
-    app.add_config_value('doxtr_table_auto_landscape', True, 'env')
-    app.add_config_value('doxtr_landscape_min_columns', DEFAULT_MIN_COLUMNS, 'env')
-    app.add_config_value('doxtr_table_longtable_row_threshold', DEFAULT_LONGTABLE_ROW_THRESHOLD, 'env')
-    app.add_config_value('doxtr_landscape_skip_table_classes', [], 'env')
+    _safe_cfg('doxtr_enable_container_processor', True, 'env')
+    _safe_cfg('doxtr_enable_table_processor', True, 'env')
+    _safe_cfg('doxtr_enable_codeblock_processor', True, 'env')
+    _safe_cfg('doxtr_enable_epigraph_processor', True, 'env')
+    _safe_cfg('doxtr_enable_sidebar_processor', True, 'env')
+    _safe_cfg('doxtr_enable_highlights_processor', True, 'env')
+    _safe_cfg('doxtr_enable_needs_processor', True, 'env')
+    _safe_cfg('doxtr_enable_topics_processor', True, 'env')
+    _safe_cfg('doxtr_enable_todo_processor', True, 'env')
+    _safe_cfg('doxtr_enable_landscape_processor', True, 'env')
+    _safe_cfg('doxtr_table_auto_landscape', True, 'env')
+    _safe_cfg('doxtr_landscape_min_columns', DEFAULT_MIN_COLUMNS, 'env')
+    _safe_cfg('doxtr_table_longtable_row_threshold', DEFAULT_LONGTABLE_ROW_THRESHOLD, 'env')
+    _safe_cfg('doxtr_landscape_skip_table_classes', [], 'env')
     app.add_config_value('doxtr_tabulary_overflow_guard', True, 'env')
     app.add_config_value('doxtr_pagegoal_overflow_guard', True, 'env')
     app.add_config_value('doxtr_global_overflow_guard', True, 'env')
     app.add_config_value('doxtr_url_break_guard', True, 'env')
     app.add_config_value('doxtr_url_break_aggressive', True, 'env')
-    # Custom folder to search for the url_break/default.tex_t override (tier-1
-    # of template resolution). The resolution engine derives this key from the
-    # style_dir as f'doxtr_{style_dir}_path' -> 'doxtr_url_break_path', so it
-    # gives url_break parity with the other style types' custom-path folder.
     app.add_config_value('doxtr_url_break_path', '', 'env')
     app.add_config_value('doxtr_heading_needspace_guard', True, 'env')
     app.add_config_value('doxtr_chapter_raggedbottom_guard', True, 'env')
     app.add_config_value('doxtr_durole_par_fix', True, 'env')
 
-    # Table cell overflow protection (Phase 1 + Phase 2 config)
-    app.add_config_value('doxtr_table_nobreak_patterns', None, 'env')
-    app.add_config_value('doxtr_table_break_chars', None, 'env')
-    app.add_config_value('doxtr_table_column_width_algorithm', None, 'env')
-    app.add_config_value('doxtr_table_auto_colwidths', None, 'env')
-    app.add_config_value('doxtr_table_char_width_mm', None, 'env')
-    app.add_config_value('doxtr_table_header_char_width_factor', None, 'env')
+    _safe_cfg('doxtr_table_nobreak_patterns', None, 'env')
+    _safe_cfg('doxtr_table_break_chars', None, 'env')
+    _safe_cfg('doxtr_table_column_width_algorithm', None, 'env')
+    _safe_cfg('doxtr_table_auto_colwidths', None, 'env')
+    _safe_cfg('doxtr_table_char_width_mm', None, 'env')
+    _safe_cfg('doxtr_table_header_char_width_factor', None, 'env')
 
-    # Dark file swap: intercepts RST/MyST source text before parsing to rewrite
-    # directive file arguments to their _dark variants. Targets extensions that
-    # consume file content at parse time (PlantUML, Mermaid, include, etc.).
-    app.add_config_value('doxtr_enable_dark_file_swap', True, 'env')
-    app.add_config_value('doxtr_dark_file_swap_directives', {}, 'env')
-    app.add_config_value('doxtr_dark_file_swap_extensions', None, 'env')
-    app.add_config_value('doxtr_dark_file_swap_extra_extensions', [], 'env')
-    app.add_config_value('doxtr_dark_file_swap_exclude', [], 'env')
-    app.add_config_value('doxtr_suppress_warnings', True, 'env')
+    _safe_cfg('doxtr_enable_dark_file_swap', True, 'env')
+    _safe_cfg('doxtr_dark_file_swap_directives', {}, 'env')
+    _safe_cfg('doxtr_dark_file_swap_extensions', None, 'env')
+    _safe_cfg('doxtr_dark_file_swap_extra_extensions', [], 'env')
+    _safe_cfg('doxtr_dark_file_swap_exclude', [], 'env')
+    _safe_cfg('doxtr_suppress_warnings', True, 'env')
 
     app.connect('config-inited', config_inited, priority=900)
     app.connect('build-finished', build_finished)
