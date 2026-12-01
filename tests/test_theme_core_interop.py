@@ -306,3 +306,225 @@ def test_pdf_universal_wcag_enforcement_light_and_dark(tmp_path: Path) -> None:
             bg_hex = bg_ref if bg_ref.startswith("#") else c[bg_ref]
             ratio = get_contrast_ratio(fg_hex, bg_hex)
             assert ratio >= 4.5, f"[{mode}] {fg_ref} ({fg_hex}) on {bg_ref} ({bg_hex}) = {ratio:.2f}:1 < 4.5"
+
+
+def test_pdf_core_honors_palette_text_pygments_and_spec_fonts(tmp_path: Path) -> None:
+    font_dir = tmp_path / "spec_fonts"
+    font_dir.mkdir()
+    font_file = font_dir / "SpecSans-Regular.ttf"
+    font_file.write_bytes(b"TTF0")
+
+    for dark_mode in (False, True):
+        src = tmp_path / f"src_{'dark' if dark_mode else 'light'}"
+        out = tmp_path / f"out_{'dark' if dark_mode else 'light'}"
+        src.mkdir()
+        (src / "conf.py").write_text(
+            f"""
+from doxtr_theme_core import ColorPalette, FontSpec, ThemeSpec
+
+project = "Palette Text PDF"
+extensions = ["doxtr_pdf_theme_core"]
+doxtr_dark_mode = {dark_mode!r}
+doxtr_theme_spec = ThemeSpec(
+    name="sol_mini",
+    light=ColorPalette(
+        primary="#268BD2",
+        secondary="#2AA198",
+        accent="#CB4B16",
+        page="#FDF6E3",
+        text="#586E75",
+        surface="#EEE8D5",
+    ),
+    dark=ColorPalette(
+        primary="#268BD2",
+        secondary="#2AA198",
+        accent="#CB4B16",
+        page="#002B36",
+        text="#839496",
+        surface="#073642",
+    ),
+    fonts=FontSpec(
+        main_font="SpecSans",
+        sans_font="SpecSans",
+        mono_font="SpecSans",
+        registered_families={{
+            "SpecSans": {{
+                "dir": {str(font_dir)!r},
+                "upright": "SpecSans-Regular.ttf",
+            }}
+        }},
+    ),
+    pygments_style="solarized-light",
+    pygments_dark_style="solarized-dark",
+)
+doxtr_theme_defaults = {{
+    "globals": {{"light": {{"wcag_level": 4.5}}}},
+}}
+""",
+            encoding="utf-8",
+        )
+        (src / "index.rst").write_text("Test\n====\n\nParagraph.\n", encoding="utf-8")
+        app = Sphinx(str(src), str(src), str(out), str(tmp_path / f"dt_{dark_mode}"), buildername="latex")
+        app.build()
+        tex = (out / "palettetextpdf.tex").read_text(encoding="utf-8")
+        c = _extract_tex_rgb_colors(tex)
+
+        expected_pyg = "solarized-dark" if dark_mode else "solarized-light"
+        assert app.config.pygments_style == expected_pyg
+        expected_text = "#839496" if dark_mode else "#586E75"
+        assert c["ddbodytextcolor"].upper() == expected_text.upper()
+        assert (out / "SpecSans-Regular.ttf").is_file()
+        assert "\\defaultfontfeatures+[SpecSans]" in tex
+
+
+def test_process_needs_ast_skips_needtable_rows() -> None:
+    from types import SimpleNamespace
+    from docutils import nodes
+    from doxtr_pdf_theme_core.ast_processors.needs import process_needs_ast
+
+    doc = nodes.document("", None)
+    tbl = nodes.table(classes=["NEEDS_DATATABLES", "docutils"])
+    tg = nodes.tgroup(cols=2)
+    tbody = nodes.tbody()
+    row = nodes.row(classes=["need", "needs_open"])
+    entry1 = nodes.entry()
+    tgt = nodes.target(ids=["REQ_001"])
+    entry1 += tgt
+    entry1 += nodes.paragraph(text="REQ_001")
+    entry2 = nodes.entry()
+    entry2 += nodes.paragraph(text="Open")
+    row += entry1
+    row += entry2
+    tbody += row
+    tg += nodes.colspec(colwidth=1)
+    tg += nodes.colspec(colwidth=1)
+    tg += tbody
+    tbl += tg
+    doc += tbl
+
+    app = SimpleNamespace(
+        config=SimpleNamespace(doxtr_enable_needs_processor=True),
+        builder=SimpleNamespace(format="latex"),
+        env=SimpleNamespace(_needs_all_needs={"REQ_001": {"title": "First", "type": "req", "docname": "index"}}),
+    )
+    process_needs_ast(app, doc, "index")
+
+    # Needtable row must remain intact (NOT converted to doxtrneedboxrouter)
+    rows = list(doc.traverse(nodes.row))
+    assert len(rows) == 1
+    assert rows[0] is row
+    assert not any(isinstance(n, nodes.container) and "doxtr-flat-need" in n.get("classes", ()) for n in doc.traverse(nodes.container))
+
+
+def test_pdf_core_needtable_wcag_borders_and_status_rows(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    for scheme in ("light", "dark"):
+        src = tmp_path / f"nt_src_{scheme}"
+        out = tmp_path / f"nt_out_{scheme}"
+        src.mkdir()
+        (src / "conf.py").write_text(
+            f"""
+project = "NeedsTableCorePDF"
+extensions = ["doxtr_pdf_theme_core", "sphinx_needs"]
+doxtr_color_scheme = {scheme!r}
+""",
+            encoding="utf-8",
+        )
+        (src / "index.rst").write_text(
+            """
+Needs Table PDF
+===============
+
+.. req:: First Requirement
+   :id: CORE_001
+   :status: implemented
+
+   Cross link to :need:`CORE_002` and `Sphinx <https://www.sphinx-doc.org/>`_.
+
+.. spec:: Second Spec
+   :id: CORE_002
+   :status: open
+   :links: CORE_001
+
+   Open specification.
+
+.. req:: Progress Req
+   :id: CORE_003
+   :status: in_progress
+
+   In progress item.
+
+.. req:: Info Req
+   :id: CORE_004
+   :status: blue
+
+   Info item.
+
+.. req:: Gray Req
+   :id: CORE_005
+   :status: gray
+
+   Gray item.
+
+.. needtable:: Static Needs
+   :columns: id, title, status, outgoing
+   :style: table
+   :style_row: needs_[[copy('status')]]
+
+.. needtable:: Interactive Fallback Needs
+   :columns: id, title, status
+   :style: datatables
+   :style_row: needs_[[copy('status')]]
+""",
+            encoding="utf-8",
+        )
+        app = Sphinx(str(src), str(src), str(out), str(tmp_path / f"nt_dt_{scheme}"), buildername="latex")
+        app.build()
+
+        tex = (out / "needstablecorepdf.tex").read_text(encoding="utf-8")
+        c = _extract_tex_rgb_colors(tex)
+        assert "ddtableborder" in c
+        assert "black!30" not in tex
+        for tone in ("green", "red", "yellow", "blue", "gray"):
+            assert f"ddneedrow@{tone}" in c
+
+        assert r"\rowcolor{ddneedrow@green}%" in tex
+        assert r"\rowcolor{ddneedrow@red}%" in tex
+        assert r"\rowcolor{ddneedrow@yellow}%" in tex
+        assert r"\rowcolor{ddneedrow@blue}%" in tex
+        assert r"\rowcolor{ddneedrow@gray}%" in tex
+        assert r"\begin{doxtrneedboxrouter}" in tex
+
+        page_bg = c["ddpagebackground"]
+        body_fg = c["ddbodytextcolor"]
+        inner_lnk = c["InnerLinkColor"]
+        outer_lnk = c["OuterLinkColor"]
+        for bg_key in (
+            page_bg,
+            "sphinxTableRowColorOdd",
+            "sphinxTableRowColorEven",
+            "ddneedrow@green",
+            "ddneedrow@red",
+            "ddneedrow@yellow",
+            "ddneedrow@blue",
+            "ddneedrow@gray",
+        ):
+            bg_hex = bg_key if bg_key.startswith("#") else c[bg_key]
+            for fg_hex, lbl in ((body_fg, "body"), (inner_lnk, "InnerLink"), (outer_lnk, "OuterLink")):
+                ratio = get_contrast_ratio(fg_hex, bg_hex)
+                assert ratio >= 4.5, f"[{scheme}] {lbl} ({fg_hex}) on {bg_key} ({bg_hex}) = {ratio:.2f}"
+
+        lualatex = shutil.which("lualatex")
+        if scheme == "dark" and lualatex:
+            for _ in range(2):
+                res = subprocess.run(
+                    [lualatex, "-interaction=nonstopmode", "-halt-on-error", "needstablecorepdf.tex"],
+                    cwd=out,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                assert res.returncode == 0, f"lualatex failed:\n{res.stdout[-2000:]}"
+            assert (out / "needstablecorepdf.pdf").stat().st_size > 1000

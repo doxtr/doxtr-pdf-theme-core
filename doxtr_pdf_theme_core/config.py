@@ -148,7 +148,7 @@ VALID_KEYS: Dict[str, Set[str]] = {
         'title_padding', 'title_text_offset', 'title_fade_dots',
         'title_background_fade_mask_color', 'title_background_fade_length', 'title_background_fade_shape',
         'header_background_color', 'header_font_color', 'header_font', 'header_font_size',
-        'row_color_odd', 'row_color_even',
+        'row_color_odd', 'row_color_even', 'border_color',
         'title_background_color', 'title_font_color', 'title_font', 'title_font_size',
         'auto_landscape', 'auto_landscape_threshold',
         'nobreak_patterns', 'break_chars', 'column_width_algorithm', 'auto_colwidths',

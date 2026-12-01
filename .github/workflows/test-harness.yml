@@ -35,6 +35,7 @@ jobs:
             doxtr/reactor:0.1.9 \
             bash -c '
               pip install --upgrade doxtr-theme-core &&
+              if ! python -c "import sphinx_needs" 2>/dev/null; then pip install sphinx-needs; fi &&
               pip install -e /workspaces/docs &&
               cd test_harness &&
               python test_runner.py --fail-on-pending
@@ -48,6 +49,7 @@ jobs:
             doxtr/reactor:0.1.9 \
             bash -c '
               pip install --upgrade doxtr-theme-core &&
+              if ! python -c "import sphinx_needs" 2>/dev/null; then pip install sphinx-needs; fi &&
               pip install -e /workspaces/docs &&
               pip install pytest &&
               python -m pytest test_harness/ tests/ -v --tb=short

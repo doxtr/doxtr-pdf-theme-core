@@ -13,6 +13,7 @@
 \definecolor{sphinxTableRowColorEven}{rgb}{<< t_conf.row_color_even_cmyk >>}
 %% Header row background for Sphinx's colorrows machinery (longtable + tabular/tabulary)
 \definecolor{sphinxTableRowColorHeader}{rgb}{<< t_conf.header_background_color_cmyk >>}
+\definecolor{ddtableborder}{rgb}{<< t_conf.get('border_color_cmyk', '0.796, 0.835, 0.882') >>}
 
 %% 2. Map Table Title Colors
 \definecolor{ddconttitlefgtable}{rgb}{<< t_conf.title_background_color_cmyk >>}
@@ -21,6 +22,10 @@
 %% 3. New Inverse Mask Color
 \definecolor{ddtablefademask}{rgb}{<< t_conf.title_background_fade_mask_color_cmyk >>}
 
+%% Failsafes for Sphinx internal macros
+\colorlet{sphinxTableRowColor}{sphinxTableRowColorEven}
+\colorlet{sphinxTableBorderColor}{ddtableborder}
+
 %% 4. Header Font & Padding
 \renewcommand{\sphinxstyletheadfamily}{<% if t_conf.header_font %>\fontspec{<< t_conf.header_font >>}<% endif %><< t_conf.header_font_size >>\color{ddtableheaderfg}}
 
@@ -28,7 +33,7 @@
 \setlength{\aboverulesep}{0pt}
 \setlength{\belowrulesep}{0pt}
 \setlength{\extrarowheight}{0.75ex}
-\arrayrulecolor{black!30}
+\arrayrulecolor{ddtableborder}
 
 %% 5. Master Fading Macro (Dynamic Pathing System)
 <% if t_conf.title_fade_dots %>
@@ -86,7 +91,7 @@
       ] at (\linewidth, \dimexpr\baselineskip+1.0ex+\heavyrulewidth\relax) {%
         \begin{varwidth}{12cm}\raggedright\rule{<< t_conf.title_text_offset >>}{0pt}\strut #1: #2\strut\rule{<< t_conf.title_text_offset >>}{0pt}\end{varwidth}%
       };
-      \draw[black!30, line width=\heavyrulewidth] (captionbox.north west) -- (captionbox.south west);
+      \draw[ddtableborder, line width=\heavyrulewidth] (captionbox.north west) -- (captionbox.south west);
     \end{tikzpicture}%
   }{%
     % EVEN PAGE: Left margin, glued to 0pt
@@ -113,7 +118,7 @@
       ] at (0pt, \dimexpr\baselineskip+1.0ex+\heavyrulewidth\relax) {%
         \begin{varwidth}{12cm}\raggedright\rule{<< t_conf.title_text_offset >>}{0pt}\strut #1: #2\strut\rule{<< t_conf.title_text_offset >>}{0pt}\end{varwidth}%
       };
-      \draw[black!30, line width=\heavyrulewidth] (captionbox.north west) -- (captionbox.south west);
+      \draw[ddtableborder, line width=\heavyrulewidth] (captionbox.north west) -- (captionbox.south west);
     \end{tikzpicture}%
   }%
   \endgroup
@@ -146,7 +151,7 @@
         ] at (\linewidth, \dimexpr\baselineskip+1.0ex+\heavyrulewidth\relax) {%
           \begin{varwidth}{12cm}\raggedright\rule{<< t_conf.title_text_offset >>}{0pt}\strut #1{#2: }#3\strut\rule{<< t_conf.title_text_offset >>}{0pt}\end{varwidth}%
         };
-        \draw[black!30, line width=\heavyrulewidth] (captionbox.north west) -- (captionbox.south west);
+        \draw[ddtableborder, line width=\heavyrulewidth] (captionbox.north west) -- (captionbox.south west);
       \end{tikzpicture}%
     }{%
       % EVEN PAGE: Left margin, glued to 0pt
@@ -170,7 +175,7 @@
         ] at (0pt, \dimexpr\baselineskip+1.0ex+\heavyrulewidth\relax) {%
           \begin{varwidth}{12cm}\raggedright\rule{<< t_conf.title_text_offset >>}{0pt}\strut #1{#2: }#3\strut\rule{<< t_conf.title_text_offset >>}{0pt}\end{varwidth}%
         };
-        \draw[black!30, line width=\heavyrulewidth] (captionbox.north west) -- (captionbox.south west);
+        \draw[ddtableborder, line width=\heavyrulewidth] (captionbox.north west) -- (captionbox.south west);
       \end{tikzpicture}%
     }%
     \endgroup

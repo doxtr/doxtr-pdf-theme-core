@@ -1391,8 +1391,13 @@
 %% ----------------------------------------------------
 %% DYNAMIC SPHINX-NEEDS STYLING
 %% ----------------------------------------------------
-<% if 'sphinx_needs' in extensions %>
+<% if 'sphinx_needs' in extensions or doxtr_has_sphinx_needs %>
 \makeatletter
+
+%% 0. Register WCAG-checked needtable status row colors (:style_row:)
+<% for tone, rgb_val in (doxtr_need_row_colors or {}).items() %>
+  \definecolor{ddneedrow@<< tone >>}{rgb}{<< rgb_val >>}
+<% endfor %>
 
 %% 1. Register generated colors and fonts
 <% for t in need_types %>

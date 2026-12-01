@@ -18,7 +18,10 @@ from sphinx.errors import ExtensionError
 from doxtr_theme_core import (
     StyleBoxDirective,
     add_config_value_if_missing,
+    compute_tinted_surface,
     enforce_pygments_latex_wcag,
+    get_active_theme,
+    get_contrast_ratio,
     get_dark_mode_context,
     get_dark_palette,
     is_dark_mode_active,
@@ -28,7 +31,7 @@ from doxtr_theme_core import (
 # --- Import from refactored modules ---
 from .utils import (
     get_safe_filename, get_highest_contrast_color,
-    deep_update, resolve_all_colors, to_bool,
+    deep_update, resolve_all_colors, to_bool, adjust_hex_brightness,
     _split_hex_opacity, hex_to_rgb_floats, hex_dark_invert,
     _get_luminance, adapt_color_to_page, _adapt_colors_in_dict,
     _compute_adaptation_compression, _RE_SAFE_NAME,
@@ -62,6 +65,7 @@ from .fonts import (
     collect_font_files,
     validate_font_files,
     _deduplicate_registry,
+    _parse_font_entry,
 )
 import doxtr_pdf_theme_core.fonts as _fonts_mod
 
@@ -100,7 +104,7 @@ from .dark_file_swap import (
 
 logger = logging.getLogger(__name__)
 
-__version__ = "2.0.1"
+__version__ = "2.1.0"
 
 # Legacy flat-key compat list (remove in v1.1.0)
 _LEGACY_GLOBAL_KEYS = [
@@ -930,10 +934,15 @@ def config_inited(app, config):
     # --- PIPELINE STAGE 1: Merge & Resolve ---
     ctx = _stage_merge_and_resolve(app, config)
 
+    _active_spec = get_active_theme(config)
+    _raw_cfg = getattr(config, '_raw_config', None) or {}
+    _cur_pyg = getattr(config, 'pygments_style', None)
     if is_dark_mode_active(config):
-        _raw_cfg = getattr(config, '_raw_config', None) or {}
-        if 'pygments_style' not in _raw_cfg and getattr(config, 'pygments_style', None) in (None, '', 'sphinx', 'default', 'friendly'):
-            config.pygments_style = 'monokai'
+        if 'pygments_style' not in _raw_cfg and _cur_pyg in (None, '', 'sphinx', 'default', 'friendly'):
+            config.pygments_style = getattr(_active_spec, 'pygments_dark_style', None) or 'monokai'
+    elif getattr(_active_spec, 'pygments_style', None):
+        if 'pygments_style' not in _raw_cfg and _cur_pyg in (None, '', 'sphinx', 'default', 'friendly'):
+            config.pygments_style = _active_spec.pygments_style
 
     # --- Table overflow: resolve config defaults and compute char width ---
     if getattr(config, 'doxtr_enable_table_processor', True):
@@ -1315,8 +1324,15 @@ def _stage_merge_and_resolve(app, config):
         # When page bg is dark (e.g. #242424), text will be light (#DBDBDB).
         # When page bg is light (e.g. #FCF6E5), text will be dark (#000000).
         _user_dark_text = getattr(config, 'doxtr_dark_text_color', None)
+        _dark_pal_text = dark_semantic_palette.get('text')
+        _has_pal_dark_text = isinstance(_dark_pal_text, str) and _dark_pal_text.startswith('#')
         if _user_dark_text:
             config.doxtr_dark_text_color = _user_dark_text
+        elif _has_pal_dark_text:
+            config.doxtr_dark_text_color = get_highest_contrast_color(
+                _dark_pal_text, page_bg, target='foreground',
+                wcag_level=wcag_level, color_debug=wcag_color_debug,
+            ) or _dark_pal_text
         elif dark_strategy == 'passthrough':
             # Light page: start from black and WCAG-adjust
             _candidate_text = '#000000'
@@ -1364,9 +1380,9 @@ def _stage_merge_and_resolve(app, config):
 
     # Determine designed_page (context-aware: depends on dark mode state)
     if dark_mode and dark_strategy == 'invert':
-        # Colors are already inverted for the canonical dark page.
-        # The "designed for" reference is the dark palette's default page.
-        designed_page = DOXTR_SEMANTIC_PALETTE_DARK_DEFAULTS['page']  # '#242424'
+        # Use the theme's designed dark page (when provided) so authentic dark
+        # palettes like Solarized Dark (#002B36) aren't distorted relative to #242424.
+        designed_page = dark_palette_theme.get('page') or DOXTR_SEMANTIC_PALETTE_DARK_DEFAULTS['page']
     else:
         # Light mode or passthrough: designed against the theme's light page
         designed_page = (
@@ -1577,6 +1593,60 @@ def _enforce_wcag_fg(fg_color, bg_color, wcag_level, color_debug):
         fg_color, bg_base, target='foreground',
         wcag_level=wcag_level, color_debug=color_debug,
     ) or fg_color
+
+
+def _enforce_wcag_fg_multi(fg_color, bg_colors, wcag_level, color_debug):
+    """Adjust *fg_color* until it meets *wcag_level* against every background in *bg_colors*."""
+    if not fg_color or not isinstance(fg_color, str) or not fg_color.startswith('#'):
+        return fg_color
+    valid_bgs = []
+    for bg in bg_colors:
+        if not bg or not isinstance(bg, str):
+            continue
+        bg_base, _ = _split_hex_opacity(bg)
+        if bg_base and bg_base.startswith('#'):
+            valid_bgs.append(bg_base)
+    if not valid_bgs:
+        return fg_color
+    if all(get_contrast_ratio(fg_color, bg) >= wcag_level for bg in valid_bgs):
+        return fg_color
+    direction = -1 if _get_luminance(valid_bgs[0]) > 0.17912 else 1
+    candidate = fg_color
+    for step in range(1, 101):
+        test = adjust_hex_brightness(fg_color, step * direction)
+        if test and all(get_contrast_ratio(test, bg) >= wcag_level for bg in valid_bgs):
+            candidate = test
+            break
+    else:
+        clean = fg_color.lstrip('#')
+        base = '#000000' if direction == -1 else '#FFFFFF'
+        if len(clean) == 8:
+            candidate = base + clean[6:8]
+        elif len(clean) == 4:
+            candidate = base + (clean[3] * 2)
+        else:
+            candidate = base
+    if color_debug and candidate != fg_color:
+        logger.warning(
+            "[Doxtr WCAG] Link contrast < %s:1 across %s; adjusted '%s' -> '%s'.",
+            wcag_level,
+            valid_bgs,
+            fg_color,
+            candidate,
+        )
+    return candidate
+
+
+_NEEDS_ROW_CLASS_TO_TONE = {
+    'needs_green': 'green',
+    'needs_implemented': 'green',
+    'needs_red': 'red',
+    'needs_open': 'red',
+    'needs_yellow': 'yellow',
+    'needs_in_progress': 'yellow',
+    'needs_blue': 'blue',
+    'needs_gray': 'gray',
+}
 
 
 def _enforce_wcag_bg(fg_color, bg_color, wcag_level, color_debug):
@@ -1801,7 +1871,13 @@ def _stage_build_and_render_preamble(app, config, ctx):
             _body_text_hex = _enforce_wcag_fg(_raw_body_text, page_bg, wcag_level, wcag_color_debug)
             config.doxtr_dark_text_color = _body_text_hex
         else:
-            _body_text_hex = _enforce_wcag_fg('#000000', page_bg, wcag_level, wcag_color_debug)
+            _pal_text = semantic_palette.get('text')
+            _cand_light_text = (
+                _pal_text
+                if (isinstance(_pal_text, str) and _pal_text.startswith('#'))
+                else '#000000'
+            )
+            _body_text_hex = _enforce_wcag_fg(_cand_light_text, page_bg, wcag_level, wcag_color_debug)
 
         # --- CONTAINERS ---
         safe_containers = {}
@@ -1881,12 +1957,41 @@ def _stage_build_and_render_preamble(app, config, ctx):
         _t_title_fg = _enforce_wcag_fg(t_conf.get('title_font_color') or '#FFFFFF', _t_title_bg, wcag_level, wcag_color_debug)
         _t_row_odd = _enforce_wcag_bg(_body_text_hex, t_conf.get('row_color_odd') or '#F8FAFC', wcag_level, wcag_color_debug)
         _t_row_even = _enforce_wcag_bg(_body_text_hex, t_conf.get('row_color_even') or '#FFFFFF', wcag_level, wcag_color_debug)
+        _raw_t_border = t_conf.get('border_color') or semantic_palette.get('border')
+        _t_border = (
+            _raw_t_border
+            if isinstance(_raw_t_border, str) and _raw_t_border.startswith('#')
+            else ('#454545' if dark_mode else '#CBD5E1')
+        )
         t_conf['header_background_color_cmyk'] = safe_cmyk(_t_header_bg)
         t_conf['header_font_color_cmyk'] = safe_cmyk(_t_header_fg)
         t_conf['row_color_odd_cmyk'] = safe_cmyk(_t_row_odd)
         t_conf['row_color_even_cmyk'] = safe_cmyk(_t_row_even)
+        t_conf['border_color_cmyk'] = safe_cmyk(_t_border)
         t_conf['title_background_color_cmyk'] = safe_cmyk(_t_title_bg)
         t_conf['title_font_color_cmyk'] = safe_cmyk(_t_title_fg)
+        ctx['table_row_odd'] = _t_row_odd
+        ctx['table_row_even'] = _t_row_even
+
+        _raw_inner_link = links.get('inner_color', '')
+        if _raw_inner_link and str(_raw_inner_link).startswith('dd:'):
+            _raw_inner_link = ''
+        _raw_outer_link = links.get('outer_color', '')
+        if _raw_outer_link and str(_raw_outer_link).startswith('dd:'):
+            _raw_outer_link = ''
+        _link_bgs = [page_bg, _t_row_odd, _t_row_even]
+        _inner_link_hex = (
+            _enforce_wcag_fg_multi(_raw_inner_link, _link_bgs, wcag_level, wcag_color_debug)
+            if _raw_inner_link
+            else ''
+        )
+        _outer_link_hex = (
+            _enforce_wcag_fg_multi(_raw_outer_link, _link_bgs, wcag_level, wcag_color_debug)
+            if _raw_outer_link
+            else ''
+        )
+        ctx['inner_color_hex'] = _inner_link_hex
+        ctx['outer_color_hex'] = _outer_link_hex
         
         t_conf['title_background_fade_mask_color_cmyk'] = safe_cmyk(t_conf.get('title_background_fade_mask_color') or '#FFFFFF')
         t_conf['title_background_fade_shape'] = t_conf.get('title_background_fade_shape', 'rectangle').lower()
@@ -2356,6 +2461,59 @@ def _stage_build_and_render_preamble(app, config, ctx):
         template_vars['doxtr_admon_styles_map'] = admon_styles_map
 
         # --- NEEDS ---
+        _exts = set(getattr(config, 'extensions', None) or ()) | set(
+            (getattr(app, 'extensions', None) or {}).keys()
+        )
+        _has_sphinx_needs = bool({'sphinx_needs', 'sphinxcontrib.needs'} & _exts)
+        template_vars['doxtr_has_sphinx_needs'] = _has_sphinx_needs
+
+        _row_fgs = [
+            c
+            for c in (_body_text_hex, _inner_link_hex, _outer_link_hex)
+            if isinstance(c, str) and c.startswith('#')
+        ]
+        _gray_accent = (
+            semantic_palette.get('surface_alt')
+            or semantic_palette.get('surface')
+            or ('#363636' if dark_mode else '#EEF2F7')
+        )
+        _need_row_hexes = {
+            'green': compute_tinted_surface(
+                semantic_palette.get('success', '#66D98E'),
+                page_bg,
+                _row_fgs,
+                wcag_level=wcag_level,
+            ),
+            'red': compute_tinted_surface(
+                semantic_palette.get('danger', '#E05050'),
+                page_bg,
+                _row_fgs,
+                wcag_level=wcag_level,
+            ),
+            'yellow': compute_tinted_surface(
+                semantic_palette.get('warning', '#F0A860'),
+                page_bg,
+                _row_fgs,
+                wcag_level=wcag_level,
+            ),
+            'blue': compute_tinted_surface(
+                semantic_palette.get('info', '#60D8F0'),
+                page_bg,
+                _row_fgs,
+                wcag_level=wcag_level,
+            ),
+            'gray': compute_tinted_surface(
+                _gray_accent,
+                page_bg,
+                _row_fgs,
+                mix_ratio=0.85,
+                wcag_level=wcag_level,
+            ),
+        }
+        template_vars['doxtr_need_row_colors'] = {
+            tone: safe_cmyk(hex_val) for tone, hex_val in _need_row_hexes.items()
+        }
+
         need_types = ['generic']
         if hasattr(config, 'needs_types') and config.needs_types: need_types.extend([t.get('directive', '').lower() for t in config.needs_types if t.get('directive')])
         for k in needs.keys():
@@ -2803,9 +2961,13 @@ def _stage_build_and_render_preamble(app, config, ctx):
                 f"[Doxtr Core] preamble.tex_t rendering failed: {e}. "
                 f"Check your doxtr_* configuration for invalid values."
             ) from e
+        config._doxtr_needs_row_colors_defined = bool(
+            _has_sphinx_needs and 'ddneedrow@green' in my_preamble
+        )
     else:
         logger.warning("[Doxtr Core] Could not find preamble.tex_t template.")
         my_preamble = ""
+        config._doxtr_needs_row_colors_defined = False
 
 
     # Store results in context for Stage 3
@@ -2882,16 +3044,30 @@ def _stage_assemble_output(app, config, ctx):
 \\setmonofont{{{mo_font}}}{mo_font_opt_str}
 """
     # --- Custom Font Registration ---
-    # Processing order: API registrations → auto-discover → user config → dedup → inject
+    # Processing order: Theme fonts -> style auto-discover -> API -> user config -> dedup -> inject
 
     # 0. Clear working registry for idempotent builds (test suites, sphinx-autobuild).
     #    _api_font_registrations survives — it holds theme-time register_font_family() calls.
     _clear_font_registry()
 
-    # 1. Re-apply API registrations from theme setup() into the working list.
-    _registered_fonts.extend(copy.deepcopy(_api_font_registrations))
+    _active_font_spec = getattr(get_active_theme(config), 'fonts', None)
+    _conf_base = Path(str(getattr(app, 'confdir', None) or '.'))
+    _discoverer = _fonts_mod._font_discoverer_fn or auto_discover_fonts
 
-    # 2. Auto-discover fonts from theme style paths.
+    # 1. Discover & register fonts declared on the active ThemeSpec (lowest precedence).
+    for _spec_dir_raw in (getattr(_active_font_spec, 'fonts_dirs', ()) or ()):
+        _spec_dir = Path(_spec_dir_raw)
+        if not _spec_dir.is_absolute():
+            _spec_dir = _conf_base / _spec_dir
+        if _spec_dir.is_dir():
+            _discoverer(_spec_dir)
+
+    for _fam_name, _fam_cfg in (getattr(_active_font_spec, 'registered_families', {}) or {}).items():
+        if isinstance(_fam_cfg, dict):
+            _registered_fonts[:] = [f for f in _registered_fonts if f['name'] != _fam_name]
+            _registered_fonts.append(_parse_font_entry(_fam_name, _fam_cfg, _conf_base, source='theme_spec'))
+
+    # 2. Auto-discover fonts from theme style paths (adds only missing names).
     #    Scans style_path/fonts/ and (if parent is a Python package) style_path/../fonts/.
     _font_auto_discover = g.get('font_auto_discover', True)
     if _font_auto_discover:
@@ -2909,10 +3085,12 @@ def _stage_assemble_output(app, config, ctx):
                 if _parent_fdir.is_dir() and _parent_fdir not in _theme_font_dirs:
                     _theme_font_dirs.append(_parent_fdir)
         for _fdir in _theme_font_dirs:
-            _discoverer = _fonts_mod._font_discoverer_fn or auto_discover_fonts
             _discoverer(_fdir)
 
-    # 3. Process user doxtr_fonts config (user wins over theme and auto-discover).
+    # 3. Re-apply API registrations from theme/conf setup() (beats theme spec & auto-discover).
+    _registered_fonts.extend(copy.deepcopy(_api_font_registrations))
+
+    # 4. Process user doxtr_fonts config (user wins over everything).
     _user_fonts = getattr(config, 'doxtr_fonts', None) or {}
     if _user_fonts:
         process_user_font_config(_user_fonts, app.confdir)
@@ -3013,15 +3191,18 @@ def _stage_assemble_output(app, config, ctx):
         logger.warning(f"[Doxtr Core] links.outer_color has unresolved expression '{outer_color_hex}'. Skipping.")
         outer_color_hex = ''
 
-    # --- WCAG contrast enforcement for link colors against page background ---
+    # --- WCAG contrast enforcement for link colors against page + table row backgrounds ---
     # Enforce in both light and dark modes so link colors always remain
-    # readable against page_bg.
+    # readable against page_bg and alternating table row surfaces.
+    _link_bgs = [
+        bg for bg in (page_bg, ctx.get('table_row_odd'), ctx.get('table_row_even')) if bg
+    ]
     if inner_color_hex:
-        inner_color_hex = _enforce_wcag_fg(
-            inner_color_hex, page_bg, wcag_level, wcag_color_debug)
+        inner_color_hex = _enforce_wcag_fg_multi(
+            inner_color_hex, _link_bgs, wcag_level, wcag_color_debug)
     if outer_color_hex:
-        outer_color_hex = _enforce_wcag_fg(
-            outer_color_hex, page_bg, wcag_level, wcag_color_debug)
+        outer_color_hex = _enforce_wcag_fg_multi(
+            outer_color_hex, _link_bgs, wcag_level, wcag_color_debug)
 
     if inner_color_hex or outer_color_hex:
         current_sphinxsetup = config.latex_elements.get('sphinxsetup', '')
@@ -3225,6 +3406,22 @@ def setup(app):
             if self.body and '{note}' in self.body[-1]: self.body[-1] = self.body[-1].replace('{note}', '{admonition}')
         LaTeXTranslator.visit_admonition = _custom_visit_admonition
         LaTeXTranslator._doxtr_patched = True
+
+    if not getattr(LaTeXTranslator, '_doxtr_row_patched', False):
+        _orig_visit_row = LaTeXTranslator.visit_row
+        def _custom_visit_row(self, node):
+            if (
+                getattr(self.config, '_doxtr_needs_row_colors_defined', False)
+                and isinstance(getattr(node, 'parent', None), nodes.tbody)
+            ):
+                for cls in node.get('classes', ()):
+                    tone = _NEEDS_ROW_CLASS_TO_TONE.get(cls)
+                    if tone:
+                        self.body.append(f'\\rowcolor{{ddneedrow@{tone}}}%\n')
+                        break
+            _orig_visit_row(self, node)
+        LaTeXTranslator.visit_row = _custom_visit_row
+        LaTeXTranslator._doxtr_row_patched = True
 
     app.setup_extension('doxtr_theme_core')
 

@@ -122,6 +122,7 @@ TABLE_COLOR_KEYS: List[Tuple[str, str]] = [
     ('header_font_color', '#FFFFFF'),
     ('row_color_odd', '#F8FAFC'),
     ('row_color_even', '#FFFFFF'),
+    ('border_color', '#CBD5E1'),
     ('title_background_color', '#1E3A8A'),
     ('title_font_color', '#FFFFFF'),
     ('title_background_fade_mask_color', '#FFFFFF'),

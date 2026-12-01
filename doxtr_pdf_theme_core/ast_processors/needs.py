@@ -20,6 +20,23 @@ def _make_need_label(docname, label_id):
     return f"\\phantomsection\\label{{\\detokenize{{{qualified}}}}}"
 
 
+def _is_needtable_node(node: nodes.Element) -> bool:
+    """Return True if *node* belongs to a sphinx-needs table (never convert to card)."""
+    if isinstance(node, (nodes.row, nodes.entry)):
+        return True
+    node_classes = set(node.get('classes', ()))
+    if {'NEEDS_TABLE', 'NEEDS_DATATABLES', 'needstable', 'needstable_wrapper'} & node_classes:
+        return True
+    cur = getattr(node, 'parent', None)
+    while cur is not None:
+        if isinstance(cur, nodes.Element):
+            cur_classes = set(cur.get('classes', ()))
+            if {'NEEDS_TABLE', 'NEEDS_DATATABLES', 'needstable', 'needstable_wrapper'} & cur_classes:
+                return True
+        cur = getattr(cur, 'parent', None)
+    return False
+
+
 def process_needs_ast(app, doctree, docname):
     """Process sphinx-needs nodes and wrap them in styled LaTeX environments.
 
@@ -47,6 +64,8 @@ def process_needs_ast(app, doctree, docname):
     needs_data = getattr(app.env, '_needs_all_needs', None) or getattr(app.env, 'needs_all_needs', None) or {}
 
     for node in list(doctree.traverse(nodes.Element)):
+        if _is_needtable_node(node):
+            continue
         classes = node.get('classes', [])
         if 'need' not in classes and 'need_node' not in classes and node.tagname != 'need':
             continue
