@@ -214,7 +214,7 @@ class TestRegisterColorOperation:
 
     def test_builtin_operations_constant_complete(self):
         """The _BUILTIN_COLOR_OPERATIONS frozenset contains expected names."""
-        assert _BUILTIN_COLOR_OPERATIONS == frozenset({'lighten', 'darken', 'contrast'})
+        assert _BUILTIN_COLOR_OPERATIONS == frozenset({'lighten', 'darken', 'contrast', 'tint'})
 
 
 # ===========================================================================

@@ -37,6 +37,8 @@ _source/.doctrees
 # Generated files
 *.tex
 *.pdf
+!previews/*.pdf
+!previews/**/*.pdf
 *.log
 *.aux
 *.toc

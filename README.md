@@ -1679,6 +1679,17 @@ export VERSION=v1.1.12 && git tag $VERSION && git push origin $VERSION
 
 GitHub Actions will publish to PyPI automatically on release.
 
+## Preview
+
+Rendered from [doxamples](https://github.com/doxtr/doxamples) with draft margin stamps enabled (`PREVIEW — YYYY-MM-DD — doxtr-pdf-theme-core`).
+
+| Light PDF | Dark PDF |
+| --- | --- |
+| ![Core PDF Light](previews/doxamples-pdf-core-light.png) | ![Core PDF Dark](previews/doxamples-pdf-core-dark.png) |
+
+- **PDF (Light):** [`previews/doxamples-pdf-core-light.pdf`](previews/doxamples-pdf-core-light.pdf)
+- **PDF (Dark):** [`previews/doxamples-pdf-core-dark.pdf`](previews/doxamples-pdf-core-dark.pdf)
+
 ## License
 
 MIT

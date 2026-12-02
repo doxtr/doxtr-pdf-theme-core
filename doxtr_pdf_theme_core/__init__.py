@@ -20,6 +20,9 @@ from doxtr_theme_core import (
     add_config_value_if_missing,
     compute_tinted_surface,
     enforce_pygments_latex_wcag,
+    ensure_contrast_bg,
+    ensure_contrast_fg,
+    ensure_contrast_fg_multi,
     get_active_theme,
     get_contrast_ratio,
     get_dark_mode_context,
@@ -104,7 +107,7 @@ from .dark_file_swap import (
 
 logger = logging.getLogger(__name__)
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"
 
 # Legacy flat-key compat list (remove in v1.1.0)
 _LEGACY_GLOBAL_KEYS = [
@@ -1534,6 +1537,9 @@ def _stage_merge_and_resolve(app, config):
     for hook_fn in _config_transform_hooks:
         hook_fn(_sections, semantic_palette, config)
 
+    config.doxtr_active_semantic_palette = copy.deepcopy(semantic_palette)
+    config._doxtr_resolved_wcag_level = wcag_level
+
     # --- Return pipeline context for subsequent stages ---
     return {
         'g': g,
@@ -1579,62 +1585,23 @@ def _stage_merge_and_resolve(app, config):
 
 
 def _enforce_wcag_fg(fg_color, bg_color, wcag_level, color_debug):
-    """Adjust *fg_color* so it meets *wcag_level* contrast against *bg_color*.
-
-    Safely returns *fg_color* unchanged if either input is empty, non-string,
-    an already-converted CMYK/RGB triplet, or an unresolved ``dd:`` token.
-    """
-    if not fg_color or not bg_color or not isinstance(fg_color, str) or not isinstance(bg_color, str):
-        return fg_color
-    bg_base, _ = _split_hex_opacity(bg_color)
-    if not (fg_color.startswith('#') and bg_base and bg_base.startswith('#')):
-        return fg_color
-    return get_highest_contrast_color(
-        fg_color, bg_base, target='foreground',
-        wcag_level=wcag_level, color_debug=color_debug,
-    ) or fg_color
+    """Adjust *fg_color* so it meets *wcag_level* contrast against *bg_color*."""
+    return ensure_contrast_fg(
+        fg_color,
+        bg_color,
+        wcag_level=wcag_level,
+        color_debug=color_debug,
+    )
 
 
 def _enforce_wcag_fg_multi(fg_color, bg_colors, wcag_level, color_debug):
     """Adjust *fg_color* until it meets *wcag_level* against every background in *bg_colors*."""
-    if not fg_color or not isinstance(fg_color, str) or not fg_color.startswith('#'):
-        return fg_color
-    valid_bgs = []
-    for bg in bg_colors:
-        if not bg or not isinstance(bg, str):
-            continue
-        bg_base, _ = _split_hex_opacity(bg)
-        if bg_base and bg_base.startswith('#'):
-            valid_bgs.append(bg_base)
-    if not valid_bgs:
-        return fg_color
-    if all(get_contrast_ratio(fg_color, bg) >= wcag_level for bg in valid_bgs):
-        return fg_color
-    direction = -1 if _get_luminance(valid_bgs[0]) > 0.17912 else 1
-    candidate = fg_color
-    for step in range(1, 101):
-        test = adjust_hex_brightness(fg_color, step * direction)
-        if test and all(get_contrast_ratio(test, bg) >= wcag_level for bg in valid_bgs):
-            candidate = test
-            break
-    else:
-        clean = fg_color.lstrip('#')
-        base = '#000000' if direction == -1 else '#FFFFFF'
-        if len(clean) == 8:
-            candidate = base + clean[6:8]
-        elif len(clean) == 4:
-            candidate = base + (clean[3] * 2)
-        else:
-            candidate = base
-    if color_debug and candidate != fg_color:
-        logger.warning(
-            "[Doxtr WCAG] Link contrast < %s:1 across %s; adjusted '%s' -> '%s'.",
-            wcag_level,
-            valid_bgs,
-            fg_color,
-            candidate,
-        )
-    return candidate
+    return ensure_contrast_fg_multi(
+        fg_color,
+        bg_colors,
+        wcag_level=wcag_level,
+        color_debug=color_debug,
+    )
 
 
 _NEEDS_ROW_CLASS_TO_TONE = {
@@ -1650,20 +1617,13 @@ _NEEDS_ROW_CLASS_TO_TONE = {
 
 
 def _enforce_wcag_bg(fg_color, bg_color, wcag_level, color_debug):
-    """Adjust *bg_color* so *fg_color* meets *wcag_level* contrast against it.
-
-    Safely returns *bg_color* unchanged if either input is empty, non-string,
-    or not a hex color.
-    """
-    if not fg_color or not bg_color or not isinstance(fg_color, str) or not isinstance(bg_color, str):
-        return bg_color
-    fg_base, _ = _split_hex_opacity(fg_color)
-    if not (fg_base and fg_base.startswith('#') and bg_color.startswith('#')):
-        return bg_color
-    return get_highest_contrast_color(
-        fg_base, bg_color, target='background',
-        wcag_level=wcag_level, color_debug=color_debug,
-    ) or bg_color
+    """Adjust *bg_color* so *fg_color* meets *wcag_level* contrast against it."""
+    return ensure_contrast_bg(
+        fg_color,
+        bg_color,
+        wcag_level=wcag_level,
+        color_debug=color_debug,
+    )
 
 
 def _wcag_enforce_title_colors(conf, bg_key_or_color, wcag_level, color_debug,
@@ -1979,7 +1939,38 @@ def _stage_build_and_render_preamble(app, config, ctx):
         _raw_outer_link = links.get('outer_color', '')
         if _raw_outer_link and str(_raw_outer_link).startswith('dd:'):
             _raw_outer_link = ''
-        _link_bgs = [page_bg, _t_row_odd, _t_row_even]
+        _page_is_light = _get_luminance(page_bg) > 0.17912
+        _extreme_fg = '#000000' if _page_is_light else '#FFFFFF'
+        _link_bgs = []
+        for _cand_bg in (
+            page_bg,
+            _t_row_odd,
+            _t_row_even,
+            semantic_palette.get('surface'),
+            semantic_palette.get('surface_alt'),
+            containers.get('default', {}).get('content_background_color'),
+            admonitions.get('generic', {}).get('content_background_color'),
+            admonitions.get('generic', {}).get('content_background_color_nested'),
+            needs.get('generic', {}).get('content_background_color'),
+            needs.get('generic', {}).get('metadata_background_color'),
+            sidebar.get('content_background_color'),
+            topic.get('content_background_color'),
+            contents.get('content_background_color'),
+        ):
+            if not _cand_bg or not isinstance(_cand_bg, str):
+                continue
+            _bg_base, _ = _split_hex_opacity(_cand_bg)
+            if not (_bg_base and _bg_base.startswith('#')):
+                continue
+            if (_get_luminance(_bg_base) > 0.17912) != _page_is_light:
+                continue
+            if get_contrast_ratio(_extreme_fg, _bg_base) < wcag_level:
+                continue
+            if _bg_base not in _link_bgs:
+                _link_bgs.append(_bg_base)
+        if not _link_bgs:
+            _link_bgs = [page_bg]
+        ctx['link_bgs'] = _link_bgs
         _inner_link_hex = (
             _enforce_wcag_fg_multi(_raw_inner_link, _link_bgs, wcag_level, wcag_color_debug)
             if _raw_inner_link
@@ -3191,10 +3182,10 @@ def _stage_assemble_output(app, config, ctx):
         logger.warning(f"[Doxtr Core] links.outer_color has unresolved expression '{outer_color_hex}'. Skipping.")
         outer_color_hex = ''
 
-    # --- WCAG contrast enforcement for link colors against page + table row backgrounds ---
+    # --- WCAG contrast enforcement for link colors against page + container surfaces ---
     # Enforce in both light and dark modes so link colors always remain
-    # readable against page_bg and alternating table row surfaces.
-    _link_bgs = [
+    # readable against page_bg, table rows, and container/admonition surfaces.
+    _link_bgs = ctx.get('link_bgs') or [
         bg for bg in (page_bg, ctx.get('table_row_odd'), ctx.get('table_row_even')) if bg
     ]
     if inner_color_hex:
@@ -3448,6 +3439,7 @@ def setup(app):
     _safe_cfg('doxtr_dark_mode_strategy', 'auto', 'env')
     _safe_cfg('doxtr_dark_mode_strategy_resolved', 'invert', 'env')
     _safe_cfg('doxtr_dark_semantic_palette', {}, 'env')
+    _safe_cfg('doxtr_active_semantic_palette', {}, 'env')
     _safe_cfg('doxtr_dark_recolor_grayscale', True, 'env')
     _safe_cfg('doxtr_dark_invert_color_images', True, 'env')
     _safe_cfg('doxtr_dark_image_brightness_threshold', 0.65, 'env')

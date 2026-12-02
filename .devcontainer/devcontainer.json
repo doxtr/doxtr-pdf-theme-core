@@ -1,6 +1,6 @@
 {
 "name": "doxtr-pdf-theme-core-dev",
-"image": "docker.io/doxtr/reactor:0.1.8",
+"image": "docker.io/doxtr/reactor:latest",
 "forwardPorts": [
     8009
 ],

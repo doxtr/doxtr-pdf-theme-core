@@ -510,11 +510,23 @@ Needs Table PDF
             "ddneedrow@yellow",
             "ddneedrow@blue",
             "ddneedrow@gray",
+            "ddcontcontentbgdefault",
+            "ddadmon@generic@contentbg",
+            "ddadmon@generic@contentbgnested",
+            "ddneed@req@metabg",
         ):
+            if not bg_key.startswith("#") and bg_key not in c:
+                continue
             bg_hex = bg_key if bg_key.startswith("#") else c[bg_key]
             for fg_hex, lbl in ((body_fg, "body"), (inner_lnk, "InnerLink"), (outer_lnk, "OuterLink")):
                 ratio = get_contrast_ratio(fg_hex, bg_hex)
                 assert ratio >= 4.5, f"[{scheme}] {lbl} ({fg_hex}) on {bg_key} ({bg_hex}) = {ratio:.2f}"
+
+        if scheme == "dark":
+            from doxtr_theme_core.colors import _get_luminance
+
+            assert _get_luminance(c["ddcontcontentbgdefault"]) < 0.15, c["ddcontcontentbgdefault"]
+            assert _get_luminance(c["ddneed@req@metabg"]) < 0.15, c["ddneed@req@metabg"]
 
         lualatex = shutil.which("lualatex")
         if scheme == "dark" and lualatex:

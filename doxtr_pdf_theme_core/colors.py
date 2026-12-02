@@ -29,15 +29,31 @@ from typing import Optional, List, Tuple
 from sphinx.util import logging
 
 from doxtr_theme_core.colors import (
+    ensure_contrast_bg,
+    ensure_contrast_fg,
+    ensure_contrast_fg_multi,
     get_highest_contrast_color,
     hex_to_cmyk_string,
     hex_to_rgb_floats,
+    resolve_container_colors,
+    resolve_wcag_palette,
+)
+from doxtr_theme_core.orchestrator import (
+    resolve_active_palette,
+    resolve_theme_palettes,
 )
 
 __all__ = [
     'safe_cmyk',
     'safe_rgb',
     'prepare_cmyk_colors',
+    'ensure_contrast_fg',
+    'ensure_contrast_bg',
+    'ensure_contrast_fg_multi',
+    'resolve_wcag_palette',
+    'resolve_container_colors',
+    'resolve_theme_palettes',
+    'resolve_active_palette',
     'CONTAINER_COLOR_KEYS',
     'TABLE_COLOR_KEYS',
     'FIGURE_COLOR_KEYS',

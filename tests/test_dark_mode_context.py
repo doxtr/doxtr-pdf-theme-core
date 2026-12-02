@@ -127,7 +127,7 @@ class TestGetDarkPalette:
 
 
 class TestGetDarkModeContext:
-    _KEYS = {"active", "strategy", "palette", "text_color", "page_color", "invert_color"}
+    _KEYS = {"active", "strategy", "palette", "text_color", "page_color", "invert_color", "wcag_level"}
 
     def test_inactive_shape(self):
         cfg = _FakeConfig(doxtr_dark_mode=False)
@@ -150,7 +150,9 @@ class TestGetDarkModeContext:
         assert set(ctx.keys()) == self._KEYS
         assert ctx["active"] is True
         assert ctx["strategy"] == "invert"
-        assert ctx["palette"] == {"primary": "#E8E8E8", "page": "#242424"}
+        assert ctx["palette"]["primary"] == "#E8E8E8"
+        assert ctx["palette"]["page"] == "#242424"
+        assert "text" in ctx["palette"]
         assert ctx["text_color"] == "#DBDBDB"
         assert ctx["page_color"] == "#242424"
 

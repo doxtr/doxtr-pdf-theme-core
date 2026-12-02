@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.0
+
+### Improvements & Compatibility
+
+- Re-exported centralized WCAG contrast and palette helpers from `doxtr-theme-core>=0.5.0` (`ensure_contrast_fg`, `ensure_contrast_bg`, `ensure_contrast_fg_multi`, `resolve_wcag_palette`, `resolve_container_colors`, `resolve_theme_palettes`, `resolve_active_palette`) and populated `doxtr_active_semantic_palette`.
+- Extended link WCAG enforcement across page backgrounds, table rows, containers, admonitions, `sphinx-needs`, sidebars, topics, and contents boxes, and refined `dd:*:tint:15` surfaces.
+
 ## 2.0.1
 
 ### Documentation & Compatibility

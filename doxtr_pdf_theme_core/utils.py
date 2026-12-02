@@ -24,6 +24,9 @@ from doxtr_theme_core.colors import (
     adapt_color_to_page,
     adjust_hex_brightness,
     deep_update,
+    ensure_contrast_bg,
+    ensure_contrast_fg,
+    ensure_contrast_fg_multi,
     get_highest_contrast_color,
     get_safe_filename,
     hex_dark_invert,
@@ -33,7 +36,13 @@ from doxtr_theme_core.colors import (
     register_color_operation,
     resolve_all_colors,
     resolve_color,
+    resolve_container_colors,
+    resolve_wcag_palette,
     to_bool,
+)
+from doxtr_theme_core.orchestrator import (
+    resolve_active_palette,
+    resolve_theme_palettes,
 )
 
 logger = logging.getLogger(__name__)
@@ -56,6 +65,13 @@ __all__ = [
     "_get_luminance_from_floats",
     "_get_contrast_ratio",
     "get_highest_contrast_color",
+    "ensure_contrast_fg",
+    "ensure_contrast_bg",
+    "ensure_contrast_fg_multi",
+    "resolve_wcag_palette",
+    "resolve_container_colors",
+    "resolve_theme_palettes",
+    "resolve_active_palette",
     "hex_to_cmyk_string",
     "deep_update",
     "hex_dark_invert",

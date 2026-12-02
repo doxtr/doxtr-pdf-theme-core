@@ -10,7 +10,7 @@ description = "Core PDF layout engine and AST flatteners for Doxtr themes."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "doxtr-theme-core>=0.4.0",
+    "doxtr-theme-core>=0.5.0",
     "sphinx>=5.0",
     "Jinja2>=3.0"
 ]
