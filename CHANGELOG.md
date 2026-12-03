@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.1
+
+- Rebuilt theme preview PDFs and screenshots against Doxamples v1.2.0 and `doxtr-d2` v0.5.0.
+
 ## 2.2.0
 
 ### Improvements & Compatibility
