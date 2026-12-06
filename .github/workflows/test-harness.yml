@@ -9,7 +9,7 @@ on:
 jobs:
   test-harness:
     runs-on: ubuntu-latest
-
+    
     steps:
       - name: Free disk space
         uses: jlumbroso/free-disk-space@v1.3.1
@@ -25,38 +25,49 @@ jobs:
       - uses: actions/checkout@v6
         with:
           lfs: true
-
+      
       - name: Pull container image
         run: docker pull doxtr/reactor:latest
 
       - name: Run test harness
+        env:
+          DOXTR_DEV_REPO_TOKEN: ${{ secrets.DOXTR_DEV_REPO_TOKEN }}
         run: |
           docker run --rm \
+            -e DOXTR_DEV_REPO_TOKEN \
             -v ${{ github.workspace }}:/workspaces/docs \
             -w /workspaces/docs \
             doxtr/reactor:latest \
             bash -c '
-              pip install --upgrade doxtr-theme-core &&
-              if ! python -c "import sphinx_needs" 2>/dev/null; then pip install sphinx-needs; fi &&
+              if [ -n "${DOXTR_DEV_REPO_TOKEN:-}" ]; then
+                git config --global "url.https://x-access-token:${DOXTR_DEV_REPO_TOKEN}@github.com/doxtr/.insteadOf" "https://github.com/doxtr/"
+                pip install --force-reinstall --no-deps "git+https://github.com/doxtr/doxtr-theme-core-dev.git@main"
+              fi
               pip install -e /workspaces/docs &&
               cd test_harness &&
               python test_runner.py --fail-on-pending
             '
 
       - name: Run unit tests
+        env:
+          DOXTR_DEV_REPO_TOKEN: ${{ secrets.DOXTR_DEV_REPO_TOKEN }}
         run: |
           docker run --rm \
+            -e DOXTR_DEV_REPO_TOKEN \
             -v ${{ github.workspace }}:/workspaces/docs \
             -w /workspaces/docs \
             doxtr/reactor:latest \
             bash -c '
-              pip install --upgrade doxtr-theme-core &&
-              if ! python -c "import sphinx_needs" 2>/dev/null; then pip install sphinx-needs; fi &&
+              if [ -n "${DOXTR_DEV_REPO_TOKEN:-}" ]; then
+                git config --global "url.https://x-access-token:${DOXTR_DEV_REPO_TOKEN}@github.com/doxtr/.insteadOf" "https://github.com/doxtr/"
+                pip install --force-reinstall --no-deps "git+https://github.com/doxtr/doxtr-theme-core-dev.git@main"
+              fi
               pip install -e /workspaces/docs &&
               pip install pytest &&
+              if ! python -c "import sphinx_needs" 2>/dev/null; then pip install sphinx-needs; fi &&
               python -m pytest test_harness/ tests/ -v --tb=short
             '
-
+      
       - name: Upload Report
         if: always()
         uses: actions/upload-artifact@v7
@@ -68,7 +79,7 @@ jobs:
 
   doc8-check:
     runs-on: ubuntu-latest
-
+    
     steps:
       - name: Free disk space
         uses: jlumbroso/free-disk-space@v1.3.1
@@ -87,7 +98,7 @@ jobs:
 
       - name: Pull container image
         run: docker pull doxtr/reactor:latest
-
+      
       - name: Run doc8 on RST files
         run: |
           docker run --rm \

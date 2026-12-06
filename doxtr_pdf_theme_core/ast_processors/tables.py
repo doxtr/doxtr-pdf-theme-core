@@ -388,6 +388,16 @@ def _is_inside_reference(node):
     return False
 
 
+def _is_inside_raw(node):
+    """Return True if node is a descendant of a docutils raw node."""
+    parent = node.parent
+    while parent is not None:
+        if isinstance(parent, nodes.raw):
+            return True
+        parent = parent.parent
+    return False
+
+
 def _compile_nobreak_patterns(pattern_strings: List[str]):
     """Compile a list of regex pattern strings into compiled regex objects.
 
@@ -655,6 +665,8 @@ def _collect_entry_text(entry_node) -> str:
     """
     parts = []
     for text_node in entry_node.findall(nodes.Text):
+        if _is_inside_raw(text_node):
+            continue
         parts.append(text_node.astext())
     return ' '.join(parts)
 
@@ -707,8 +719,8 @@ def _get_entry_min_width(entry_node, nobreak_pattern, break_chars: str,
 
     # Walk text nodes NOT inside references: standard break_chars splitting.
     for text_node in entry_node.findall(nodes.Text):
-        if _is_inside_reference(text_node):
-            continue  # Already handled above.
+        if _is_inside_reference(text_node) or _is_inside_raw(text_node):
+            continue  # Already handled above or non-visible raw LaTeX.
         text = text_node.astext()
         if not text:
             continue
@@ -751,6 +763,8 @@ def _process_table_entries(table_node, nobreak_pattern, break_chars: str) -> dic
                     # but skip break-char injection (Sphinx handles link formatting).
                     text_nodes = list(entry.findall(nodes.Text))
                     for text_node in text_nodes:
+                        if _is_inside_raw(text_node):
+                            continue
                         parent = text_node.parent
                         if parent is None:
                             continue

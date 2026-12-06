@@ -1,0 +1,12 @@
+--- /tmp/kiro-patch/package/dist/index.js	1985-10-26 09:15:00.000000000 +0100
++++ /root/.pi/agent/npm/node_modules/pi-provider-kiro/dist/index.js	2026-06-03 22:54:02.386839973 +0200
+@@ -447,7 +447,8 @@
+       "eu-north-1": "eu-central-1",
+       "eu-south-1": "eu-central-1",
+       "eu-south-2": "eu-central-1",
+-      "eu-central-2": "eu-central-1"
++      "eu-central-2": "eu-central-1",
++      "eu-central-1": "us-east-1"
+     };
+     MODELS_BY_REGION = {
+       "us-east-1": /* @__PURE__ */ new Set([

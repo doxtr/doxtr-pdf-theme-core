@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.2
+
+- Ignore `docutils.nodes.raw` descendants when measuring column widths and injecting LaTeX break guards in `process_tables_ast`, preventing raw cell-color macros (`doxtr-secops`, `doxtr-smart-table`) from inflating `doxtradaptivelandscape` page sizes.
+- Rebuilt theme preview PDFs and screenshots against Doxamples v1.3.0 and `doxtr-secops` v0.1.2.
+
 ## 2.2.1
 
 - Rebuilt theme preview PDFs and screenshots against Doxamples v1.2.0 and `doxtr-d2` v0.5.0.
